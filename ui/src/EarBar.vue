@@ -76,7 +76,7 @@ function vol(e: Event) {
       <Artwork :path="artworkPath" :seed="title" class="now-art" />
       <span class="now-t">
         <strong>{{ title }}</strong>
-        <small>{{ artist }} · {{ label }}</small>
+        <small>{{ artist ? artist + " · " : "" }}{{ label }}</small>
       </span>
     </div>
     <div class="transport">
@@ -124,7 +124,6 @@ function vol(e: Event) {
       <div ref="rail" class="rail"></div>
       <div class="fill" :style="{ width: (shownFrac * 100).toFixed(1) + '%' }"></div>
       <div class="knob" :style="{ left: (shownFrac * 100).toFixed(1) + '%' }"></div>
-      <span class="time">{{ label }}</span>
     </div>
   </div>
 </template>
@@ -135,15 +134,18 @@ function vol(e: Event) {
   left: 0;
   right: 0;
   bottom: 0;
-  height: 92px;
+  height: 96px;
   display: grid;
   grid-template-columns: minmax(300px, 1.1fr) auto minmax(300px, 1fr);
+  grid-template-rows: 1fr 14px;
   align-items: center;
-  padding: 0 40px;
-  gap: 24px;
+  padding: 0 40px 8px;
+  column-gap: 24px;
+  row-gap: 6px;
   z-index: 30;
   background: linear-gradient(transparent, color-mix(in srgb, var(--bg) 62%, transparent) 45%);
 }
+/* 进度条独占底行：不再横穿曲目缩略图与音量滑块（0.9.53 遮挡修复） */
 .now {
   display: flex;
   align-items: center;
@@ -237,17 +239,17 @@ function vol(e: Event) {
   accent-color: var(--accent);
 }
 .progress {
-  position: absolute;
-  left: 40px;
-  right: 40px;
-  bottom: 10px;
-  height: 20px;
+  grid-column: 1 / -1;
+  grid-row: 2;
+  position: relative;
+  align-self: end;
+  height: 14px;
   cursor: pointer;
   touch-action: none;
 }
 .progress .rail {
   position: absolute;
-  top: 9px;
+  top: 6px;
   left: 0;
   right: 0;
   height: 3px;
@@ -256,7 +258,7 @@ function vol(e: Event) {
 }
 .progress .fill {
   position: absolute;
-  top: 9px;
+  top: 6px;
   left: 0;
   height: 3px;
   border-radius: 2px;
@@ -265,7 +267,7 @@ function vol(e: Event) {
 }
 .progress .knob {
   position: absolute;
-  top: 6px;
+  top: 3px;
   width: 9px;
   height: 9px;
   margin-left: -4px;
@@ -276,13 +278,5 @@ function vol(e: Event) {
 }
 .progress:hover .knob {
   opacity: 1;
-}
-.progress .time {
-  position: absolute;
-  right: 0;
-  top: -14px;
-  font-size: 10px;
-  color: var(--dim);
-  font-family: var(--mono);
 }
 </style>

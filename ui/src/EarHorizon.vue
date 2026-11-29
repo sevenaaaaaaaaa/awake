@@ -177,7 +177,7 @@ function frame(now: number) {
     </div>
   </div>
 
-  <div class="brand"><span class="dot"></span> <b>AWAKE</b> <span>声波地平线</span></div>
+  <div class="brand"><span class="dot"></span> <b>AWAKE</b> <span class="theme-name">声波地平线</span></div>
   <div class="dev">
     {{ headphone || "未识别耳机" }} ·
     <span style="color: var(--accent)">{{ source === "song" ? "这首歌有记忆" : "链路曲线" }}</span>
@@ -212,7 +212,8 @@ function frame(now: number) {
 }
 .sunwrap {
   position: fixed;
-  left: 50%;
+  /* 偏右下沉：58% 让开左侧文案区（1280 宽以下 copy 与日面不再交叠） */
+  left: 58%;
   top: 62%;
   width: 0;
   height: 0;
@@ -259,7 +260,7 @@ function frame(now: number) {
   position: fixed;
   left: 7vw;
   top: 9vh;
-  max-width: 620px;
+  max-width: min(620px, 44vw);
   z-index: 4;
 }
 .eyebrow {
@@ -337,6 +338,13 @@ h1 .serif {
 .brand b {
   color: var(--text);
   font-weight: 600;
+}
+/* 全局 .brand > span 是传统界面侧栏的 33px 大标题，会漏进来把行撑高、压到下方 copy */
+.brand .theme-name {
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 3px;
+  color: var(--dim);
 }
 .brand .dot {
   width: 6px;

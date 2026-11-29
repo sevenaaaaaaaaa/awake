@@ -95,12 +95,14 @@ function drawRing(now: number, bands: number[]) {
   const x = r.left + r.width / 2;
   const y = r.top + r.height / 2;
   const R = r.width / 2;
+  // 光弧长度随封面半径封顶：小窗口时弧端不伸进底部控制条
+  const rayMax = Math.min(96, R * 0.34);
   rc.clearRect(0, 0, innerWidth, innerHeight);
   for (let k = 0; k < 64; k++) {
     const a = (k / 64) * Math.PI * 2 - Math.PI / 2 + now * 0.00004;
     const e = bands[k];
     const r0 = R + 16;
-    const r1 = R + 16 + 14 + e * 96;
+    const r1 = R + 16 + 14 + e * rayMax;
     const g = rc.createLinearGradient(
       x + Math.cos(a) * r0,
       y + Math.sin(a) * r0,
@@ -147,8 +149,9 @@ function drawParticles(now: number, bands: number[]) {
       p.x = Math.random();
     }
     const a = p.x * Math.PI * 2;
-    const px = x + Math.cos(a) * (R + 40 + p.y * innerHeight * 0.35);
-    const py = y + Math.sin(a) * (R + 40 + p.y * innerHeight * 0.28);
+    const reach = Math.min(innerHeight * 0.28, R * 0.9);
+    const px = x + Math.cos(a) * (R + 40 + p.y * reach * 1.2);
+    const py = y + Math.sin(a) * (R + 40 + p.y * reach);
     const e = bands[p.band];
     pc.fillStyle = light()
       ? `rgba(63,76,192,${(p.o * e + 0.03).toFixed(3)})`
@@ -230,7 +233,7 @@ function frame(now: number) {
     </div>
   </div>
 
-  <div class="brand"><span class="dot"></span> <b>AWAKE</b> <span>封面 · 能量场</span></div>
+  <div class="brand"><span class="dot"></span> <b>AWAKE</b> <span class="theme-name">封面 · 能量场</span></div>
   <div class="dev">
     {{ headphone || "未识别耳机" }} ·
     <span style="color: var(--accent)">{{ source === "song" ? "这首歌有记忆" : "链路曲线" }}</span>
@@ -438,6 +441,13 @@ h1 .serif {
 .brand b {
   color: var(--text);
   font-weight: 600;
+}
+/* 全局 .brand > span 是传统界面侧栏的 33px 大标题，会漏进来把行撑高、压到下方元素 */
+.brand .theme-name {
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 3px;
+  color: var(--dim);
 }
 .brand .dot {
   width: 6px;
