@@ -596,6 +596,17 @@ export async function listenHandoffReceived(
   );
 }
 
+/** 实时频谱帧：32 段 dB（-90..6，对数分布 20 Hz–20 kHz），50ms 一帧，来自播放管线的采样环。 */
+export async function listenSpectrum(
+  handler: (bands: number[]) => void,
+): Promise<(() => void) | null> {
+  if (!desktop) return null;
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen<number[]>("awake://spectrum-frame", (event) =>
+    handler(event.payload),
+  );
+}
+
 // ---------------------------------------------------------------- G1：洞察与新预设
 
 export type { MatchGap, MatchGaps } from "./gaps";

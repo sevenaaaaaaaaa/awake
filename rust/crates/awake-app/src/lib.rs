@@ -1181,6 +1181,36 @@ pub fn run() {
                     }
                 });
             }
+            // 实时频谱：分析线程轮询播放管线的采样环，50ms 一帧发给耳形可视化。
+            // 回调里只做无分配的降混落环；这里 8192 点 FFT 每 50ms 一次，开销可忽略。
+            {
+                let tap = state.player.spectrum_tap();
+                let spectrum_handle = app.handle().clone();
+                std::thread::spawn(move || {
+                    let mut analyzer = awake_core::SpectrumAnalyzer::new(8192, 48000.0);
+                    let mut analyzer_rate = 48000.0f32;
+                    let mut consumed: u64 = 0;
+                    let mut window: Vec<f32> = Vec::with_capacity(8192);
+                    loop {
+                        std::thread::sleep(std::time::Duration::from_millis(50));
+                        let rate = (tap.rate() as f32).max(8000.0);
+                        if (rate - analyzer_rate).abs() > 1.0 {
+                            analyzer = awake_core::SpectrumAnalyzer::new(8192, rate);
+                            analyzer_rate = rate;
+                        }
+                        let new = tap.take_window(&mut consumed, &mut window);
+                        let spectrum = if new > 0 {
+                            analyzer.analyze(&window)
+                        } else {
+                            awake_core::analyze::Spectrum::default()
+                        };
+                        let _ = spectrum_handle.emit(
+                            "awake://spectrum-frame",
+                            serde_json::json!(spectrum.bands.to_vec()),
+                        );
+                    }
+                });
+            }
             // 诊断：打印窗口实际加载的 URL 与前端资源解析结果
             tauri::Manager::get_webview_window(app, "main").map(|w| {
                 println!("[awake] WINDOW_URL={:?}", w.url());

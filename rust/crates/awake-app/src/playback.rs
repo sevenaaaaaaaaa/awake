@@ -11,7 +11,7 @@ use serde::Serialize;
 use std::{
     path::PathBuf,
     sync::{
-        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering},
         Arc,
     },
     time::{Duration, Instant},
@@ -127,6 +127,7 @@ pub struct Player {
     session: Mutex<Option<Arc<Session>>>,
     pub curve: Arc<Mutex<EqCurve>>,
     pub volume: Arc<Mutex<f32>>,
+    pub tap: Arc<SpectrumTap>,
 }
 impl Player {
     pub fn new() -> Self {
@@ -134,7 +135,13 @@ impl Player {
             session: Mutex::new(None),
             curve: Arc::new(Mutex::new(EqCurve::flat())),
             volume: Arc::new(Mutex::new(0.7)),
+            tap: Arc::new(SpectrumTap::new()),
         }
+    }
+
+    /// 实时频谱采样环：lib.rs 的分析线程轮询它并向前端发频谱帧。
+    pub fn spectrum_tap(&self) -> Arc<SpectrumTap> {
+        self.tap.clone()
     }
     pub fn stop(&self) {
         if let Some(s) = self.session.lock().as_ref() {
@@ -209,8 +216,9 @@ impl Player {
         *self.session.lock() = Some(session.clone());
         let curve = self.curve.clone();
         let volume = self.volume.clone();
+        let tap = self.tap.clone();
         std::thread::spawn(move || {
-            if let Err(e) = run(&session, curve, volume, &mut on_end) {
+            if let Err(e) = run(&session, curve, volume, &tap, &mut on_end) {
                 if !session.cancelled.load(Ordering::Acquire) {
                     let mut info = session.info.lock();
                     info.state = "error".into();
@@ -271,6 +279,7 @@ fn run(
     s: &Arc<Session>,
     curve: Arc<Mutex<EqCurve>>,
     volume: Arc<Mutex<f32>>,
+    tap: &Arc<SpectrumTap>,
     on_end: &mut impl FnMut(String, f64, bool, bool),
 ) -> anyhow::Result<()> {
     let openers: Vec<_> = s
@@ -331,7 +340,9 @@ fn run(
         volume,
         rate,
         channels,
+        tap.clone(),
     );
+    tap.store_rate(rate);
     let stream = match config.sample_format() {
         cpal::SampleFormat::F32 => build::<f32>(&device, &config.config(), render)?,
         cpal::SampleFormat::I16 => build::<i16>(&device, &config.config(), render)?,
@@ -501,6 +512,71 @@ fn finish(
     Ok(())
 }
 
+/// 实时频谱采样环：音频回调只做无分配、无阻塞的写入，分析线程轮询取窗。
+/// 规则与整条管线一致——回调不分配堆内存、不持锁等待。
+pub struct SpectrumTap {
+    inner: Mutex<TapInner>,
+    rate: AtomicU32,
+}
+
+struct TapInner {
+    /// 固定容量 8192（≈170ms @48kHz），创建时分配一次。
+    samples: Vec<f32>,
+    head: usize,
+    written: u64,
+}
+
+impl SpectrumTap {
+    fn new() -> Self {
+        Self {
+            inner: Mutex::new(TapInner {
+                samples: vec![0.0; 8192],
+                head: 0,
+                written: 0,
+            }),
+            rate: AtomicU32::new(0),
+        }
+    }
+
+    pub fn store_rate(&self, rate: u32) {
+        self.rate.store(rate, Ordering::Release);
+    }
+
+    pub fn rate(&self) -> u32 {
+        self.rate.load(Ordering::Acquire)
+    }
+
+    /// 音频回调专用：调用方已降混，这里只落环。try_lock 拿不到就丢这一小段——
+    /// 频谱可视化丢 10ms 不值得让回调等。
+    fn write(&self, block: &[f32]) {
+        if let Some(mut t) = self.inner.try_lock() {
+            let len = t.samples.len();
+            let mut head = t.head;
+            for v in block {
+                t.samples[head] = *v;
+                head = (head + 1) % len;
+                t.written = t.written.wrapping_add(1);
+            }
+            t.head = head;
+        }
+    }
+
+    /// 分析线程：把最新一窗按时间顺序拷进 out，返回自上次调用以来新增的样本数。
+    /// 返回 0 表示没有新声音（暂停 / 停止），调用方据此发静音帧。
+    pub(crate) fn take_window(&self, consumed: &mut u64, out: &mut Vec<f32>) -> u64 {
+        let mut t = self.inner.lock();
+        let len = t.samples.len();
+        let written = t.written;
+        out.clear();
+        for k in 0..len {
+            out.push(t.samples[(t.head + k) % len]);
+        }
+        let new = written.saturating_sub(*consumed).min(len as u64);
+        *consumed = written;
+        new
+    }
+}
+
 struct Renderer {
     session: Arc<Session>,
     consumer: Consumer<Frame>,
@@ -519,6 +595,8 @@ struct Renderer {
     fade: usize,
     fade_frames: usize,
     pending_shortage: bool,
+    /// 实时频谱：EQ 后、音量前的降混样本逐帧直写采样环（无批处理，保证回调零分配）。
+    tap: Arc<SpectrumTap>,
 }
 impl Renderer {
     fn new(
@@ -529,6 +607,7 @@ impl Renderer {
         volume: Arc<Mutex<f32>>,
         rate: u32,
         channels: usize,
+        tap: Arc<SpectrumTap>,
     ) -> Self {
         let applied = curve.lock().clone();
         let mut eq = Equalizer::new(rate as f32, channels);
@@ -551,6 +630,7 @@ impl Renderer {
             fade: 0,
             fade_frames: (rate as usize / 50).max(1),
             pending_shortage: false,
+            tap,
         }
     }
     fn end(&mut self, completed: bool) {
@@ -664,6 +744,8 @@ impl Renderer {
             for (c, dst) in dst.iter_mut().enumerate() {
                 *dst = T::from_sample((dry[c] * self.gain).clamp(-1.0, 1.0));
             }
+            // 频谱采样：EQ 后、音量前（音量旋钮不该让可视化变成静音）。
+            self.tap.write(&dry[..self.channels]);
             self.listened += 1;
             s.position
                 .store(frame.position as usize + 1, Ordering::Relaxed);
@@ -898,6 +980,7 @@ mod callback_tests {
             Arc::new(Mutex::new(1.0)),
             48000,
             2,
+            Arc::new(SpectrumTap::new()),
         );
         let pcm = PcmFrame {
             samples: [0.2; 8],
@@ -945,6 +1028,7 @@ mod callback_tests {
                 Arc::new(Mutex::new(1.0)),
                 48000,
                 2,
+                Arc::new(SpectrumTap::new()),
             );
             let mut samples = [0.0; 8];
             samples[0] = 0.2;
@@ -1012,6 +1096,7 @@ mod callback_tests {
             volume,
             48000,
             2,
+            Arc::new(SpectrumTap::new()),
         );
         render.gain = 1.0;
         for i in 0..2048 {

@@ -38,6 +38,8 @@ const props = defineProps<{
   prior: string;
   summary: string;
   staleHint: string;
+  /** 播放管线的实时频谱帧（32 段 dB）。 */
+  levels: number[];
   /** 声音层滑出面板（⌘K 的「调整声音」在耳形里也打开它，不再跳去传统页）。 */
   sheet: boolean;
   /** 正在出声（暂停时耳朵的呼吸会收敛，让人看得出暂停了）。 */
@@ -106,6 +108,9 @@ const tipT = ref<SVGTextElement | null>(null);
 const tipS = ref<SVGTextElement | null>(null);
 const breatheG = ref<SVGGElement | null>(null);
 const haloEl = ref<SVGCircleElement | null>(null);
+const energyEl = ref<SVGPathElement | null>(null);
+/** 平滑后的频段能量（0..1）：事件 50ms 一帧，渲染 60fps，靠插值才不会跳。 */
+const levelSm = ref<number[]>(new Array(31).fill(0));
 
 function el(name: string, attrs: Record<string, string | number>): SVGElement {
   const e = document.createElementNS(NS, name);
@@ -303,25 +308,64 @@ function wobble(theta: number, now: number): number {
   return 2 * base;
 }
 
+/** 频段点插值：把 31 段能量连成连续曲线，色带才不会一段一段地跳。 */
+function sampleLevel(theta: number): number {
+  const pos = (theta / THETA_MAX) * (BANDS - 1);
+  const i = Math.min(BANDS - 2, Math.max(0, Math.floor(pos)));
+  const u = pos - i;
+  const p0 = levelSm.value[Math.max(i - 1, 0)];
+  const p1 = levelSm.value[i];
+  const p2 = levelSm.value[i + 1];
+  const p3 = levelSm.value[Math.min(i + 2, BANDS - 1)];
+  return (
+    0.5 *
+    ((2 * p1) +
+      (-p0 + p2) * u +
+      (2 * p0 - 5 * p1 + 4 * p2 - p3) * u * u +
+      (-p0 + 3 * p1 - 3 * p2 + p3) * u * u * u)
+  );
+}
+
 function render(now: number) {
+  // 平滑能量：事件 50ms 一帧，渲染 60fps，靠插值才不会跳。
+  for (let i = 0; i < BANDS; i++) {
+    const f = EQ_FREQS[i];
+    const idx = Math.max(
+      0,
+      Math.min(31, Math.round((Math.log(f / 20) / Math.log(1000)) * 31)),
+    );
+    const db = props.levels[idx] ?? -90;
+    const energy = Math.max(0, Math.min(1, (db + 55) / 55));
+    levelSm.value[i] += (energy - levelSm.value[i]) * 0.3;
+  }
   const m = mode.value;
   const k = m === "hold" ? 1 - holdU.value : 1;
   const tMax = THETA_MAX * (1 - Math.pow(1 - drawU, 3));
   // 单循环同时产出：色带（boost/cut）与基线——基线也吃呼吸，平直曲线不会是一潭死水。
   const boost: string[] = [];
   const cut: string[] = [];
+  const energy: string[] = [];
   const EPS = 0.05;
   const steps = 240;
   let prevB: [number, number] | null = null;
   let prevD: [number, number] | null = null;
+  let prevE: [number, number] | null = null;
   let prevG = 0;
   let baseline = "";
   for (let s = 0; s <= steps; s++) {
     const theta = tMax * (s / steps);
     const g = sampleLive(theta) * k;
+    const lvl = Math.max(0, Math.min(1, sampleLevel(theta)));
     const bR = baseRadius(theta);
     // 基线按 35% 幅度呼吸；整耳缩放在 breathe 变换里做。
     const bp = polar(theta, bR + wobble(theta, now) * 0.35 * k, CX, CY);
+    // 能量纹只吃频谱，不吃旁路系数——「原样」时耳形平了，声音还在响。
+    const ep = polar(
+      theta,
+      bR + wobble(theta, now) * 0.35 * k + 3 + lvl * 30,
+      CX,
+      CY,
+    );
     const d = polar(
       theta,
       Math.max(bR + 13 * g + wobble(theta, now) * k, bR * 0.5),
@@ -329,6 +373,13 @@ function render(now: number) {
       CY,
     );
     baseline += (s ? "L" : "M") + bp[0].toFixed(1) + " " + bp[1].toFixed(1);
+    if (prevB && prevE) {
+      const A = prevB.join(" ");
+      const B = prevE.join(" ");
+      const C = ep.join(" ");
+      const D = bp.join(" ");
+      energy.push(`M${A}L${B}L${C}L${D}Z`);
+    }
     if (prevB && prevD && (Math.abs(g) > EPS || Math.abs(prevG) > EPS)) {
       const A = prevB.join(" ");
       const B = prevD.join(" ");
@@ -343,11 +394,14 @@ function render(now: number) {
     }
     prevB = bp;
     prevD = d;
+    prevE = ep;
     prevG = g;
   }
   ribbonBoost.value?.setAttribute("d", boost.join(""));
   glowBoost.value?.setAttribute("d", boost.join(""));
   ribbonCut.value?.setAttribute("d", cut.join(""));
+  energyEl.value?.setAttribute("d", energy.join(""));
+  energyEl.value?.setAttribute("opacity", tMax >= THETA_MAX ? "1" : "0");
   baselineEl.value?.setAttribute("d", baseline);
   baselineHit.value?.setAttribute("d", baseline);
   glowBoost.value?.setAttribute("opacity", m === "sleep" ? "0.25" : "0.9");
@@ -406,7 +460,15 @@ function render(now: number) {
       m === "play" && props.playing
         ? 1.4 * (0.5 + 0.5 * Math.sin(now * 0.004 + i * 0.9))
         : 0;
-    d.setAttribute("r", (2.3 + Math.abs(props.gains[i]) * 0.72 + pulse).toFixed(2));
+    d.setAttribute(
+      "r",
+      (
+        2.3 +
+        Math.abs(props.gains[i]) * 0.72 +
+        pulse +
+        levelSm.value[i] * 3.5
+      ).toFixed(2),
+    );
     d.setAttribute("opacity", on ? "0.6" : "0");
   }
   TICK_AT.forEach((f) => {
@@ -696,6 +758,7 @@ function hideTip() {
     <g ref="nodesG"></g>
 
     <g ref="breatheG">
+      <path ref="energyEl" class="ribbon-energy" />
       <g ref="ghostsG" class="ghosts"></g>
       <path ref="glowBoost" class="ribbon-boost glow" filter="url(#earGlow)" />
       <path ref="ribbonCut" class="ribbon-cut" />
@@ -862,6 +925,11 @@ function hideTip() {
   fill: var(--muted);
   fill-opacity: 0.3;
   cursor: grab;
+}
+.ribbon-energy {
+  fill: var(--accent);
+  fill-opacity: 0.2;
+  pointer-events: none;
 }
 .baseline {
   fill: none;

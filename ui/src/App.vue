@@ -2,6 +2,7 @@
 import {
   computed,
   nextTick,
+  onBeforeUnmount,
   onMounted,
   onUnmounted,
   reactive,
@@ -54,7 +55,7 @@ import {
   type PluginRegistryEntry,
 } from "./plugins";
 import { useAwake } from "./useAwake";
-import { call, desktop } from "./bridge";
+import { call, desktop, listenSpectrum } from "./bridge";
 import {
   plexAccountLabel,
   plexSectionIndexFor,
@@ -1537,6 +1538,8 @@ const earPrior = computed(() => s.curveInfo?.prior_display || "");
 const earTrack = computed(() =>
   s.now ? { title: s.now.title, artist: s.now.artist } : null,
 );
+/** 播放管线的实时频谱帧（32 段 dB），驱动耳形的能量纹与频段点。 */
+const earLevels = ref<number[]>(new Array(32).fill(-90));
 /** 耳形自己的声音层：预设 / 这首歌的记忆 / 精确微调都在耳朵边上完成，不跳传统页。 */
 const earSheetOpen = ref(false);
 function onEarRemember() {
@@ -2089,6 +2092,21 @@ onMounted(() => {
   window.addEventListener("keyup", keyup);
   // 切走应用时 keyup 收不到：不补这一条，旁路会一直挂在开着的状态上。
   window.addEventListener("blur", endBypass);
+  // 实时频谱 → 耳形可视化。桌面走播放管线的采样环；浏览器预览带 ?e2e 时用合成频谱，
+  // 让动效可以在无后端环境被点验（不发版影响，也不伪造桌面数据）。
+  void listenSpectrum((bands) => {
+    earLevels.value = bands;
+  }).then((unlisten) => {
+    if (unlisten) onBeforeUnmount(() => unlisten());
+  });
+  if (!desktop && new URLSearchParams(window.location.search).has("e2e")) {
+    setInterval(() => {
+      earLevels.value = Array.from(
+        { length: 32 },
+        (_, i) => -14 - 46 * Math.abs(Math.sin(Date.now() / 260 + i * 0.55)),
+      );
+    }, 90);
+  }
   if (desktop) {
     void getCurrentWebview()
       .onDragDropEvent((event) => {
@@ -2166,6 +2184,7 @@ onUnmounted(() => {
     @ghost="onEarGhost"
     :curating="s.curating"
     @curate="onEarCurate"
+    :levels="earLevels"
   />
   <div v-else class="app-shell">
     <input
