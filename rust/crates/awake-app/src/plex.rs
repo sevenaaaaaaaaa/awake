@@ -52,11 +52,14 @@ pub struct PlexSection {
 }
 
 fn client(timeout: Duration) -> Result<Client, String> {
-    Client::builder()
-        .connect_timeout(Duration::from_secs(8))
-        .timeout(timeout)
-        .build()
-        .map_err(|_| "无法初始化 Plex 网络客户端".to_string())
+    crate::net::apply(
+        Client::builder()
+            .connect_timeout(Duration::from_secs(8))
+            .timeout(timeout),
+        None,
+    )
+    .build()
+    .map_err(|_| "无法初始化 Plex 网络客户端".to_string())
 }
 
 fn validate_client_id(client_id: &str) -> Result<(), String> {
@@ -223,9 +226,43 @@ pub async fn plex_open_auth(client_id: String, code: String) -> Result<(), Strin
 pub async fn plex_resources(client_id: String, token: String) -> Result<Vec<PlexServer>, String> {
     validate_client_id(&client_id)?;
     validate_token(&token)?;
-    tauri::async_runtime::spawn_blocking(move || resources(&client_id, &token))
+    let mut servers = tauri::async_runtime::spawn_blocking(move || resources(&client_id, &token))
         .await
-        .map_err(|_| "Plex 服务器查询中断，请重试".to_string())?
+        .map_err(|_| "Plex 服务器查询中断，请重试".to_string())??;
+    // Seewow 式：所有线路并行探测一遍（2.5s 超时），可达的排前面——
+    // 用户不再需要逐条手试「这条连不上，换一条」。
+    let probe_client = crate::net::apply(
+        Client::builder()
+            .connect_timeout(Duration::from_secs(2))
+            .timeout(Duration::from_secs(3)),
+        None,
+    )
+    .build()
+    .map_err(|_| "无法初始化 Plex 探测客户端".to_string())?;
+    let handles: Vec<_> = servers
+        .iter()
+        .map(|server| {
+            let client = probe_client.clone();
+            let url = server.url.clone();
+            let token = server.token.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                let ok = client
+                    .get(format!("{url}/identity?X-Plex-Token={token}"))
+                    .send()
+                    .map(|r| r.status().is_success())
+                    .unwrap_or(false);
+                (url, ok)
+            })
+        })
+        .collect();
+    let mut reachable: std::collections::HashMap<String, bool> = std::collections::HashMap::new();
+    for handle in handles {
+        if let Ok((url, ok)) = handle.await {
+            reachable.insert(url, ok);
+        }
+    }
+    servers.sort_by_key(|server| !reachable.get(&server.url).copied().unwrap_or(false));
+    Ok(servers)
 }
 
 fn resources(client_id: &str, token: &str) -> Result<Vec<PlexServer>, String> {
@@ -336,8 +373,12 @@ fn collect_resources(value: &Value, account_token: &str, require_server: bool) -
     // 稳定排序：同名的多条线路保持 https → 本地 → 非中继 的优先顺序。
     servers.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
     servers.dedup_by(|a, b| a.url == b.url);
+    // 稳定排序：同名的多条线路保持 https → 本地 → 非中继 的优先顺序。
+    servers.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    servers.dedup_by(|a, b| a.url == b.url);
     servers
 }
+
 
 #[tauri::command]
 pub async fn plex_probe(url: String, token: String) -> Result<bool, String> {

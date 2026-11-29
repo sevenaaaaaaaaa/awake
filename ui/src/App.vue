@@ -17,7 +17,7 @@ import TelegramSource from "./TelegramSource.vue";
 import TelegramSponsored from "./TelegramSponsored.vue";
 import StageInstrument from "./StageInstrument.vue";
 import EqCurveEditor from "./EqCurveEditor.vue";
-import EarView from "./EarView.vue";
+import EarStage from "./EarStage.vue";
 import type { EarPick } from "./types";
 import { BYPASS_KEY, flatGains, hasAudibleEq, isBypassKey } from "./bypassKey";
 import Artwork from "./Artwork.vue";
@@ -855,6 +855,27 @@ async function connectSource() {
       await s.refresh();
       sourceOpen.value = false;
       s.toast(`插件来源已添加：${imported.name}，先搜索再入库`);
+      // 可达性预警：插件服务器直连不可达是「搜索全报错」的常见根因，导入时就告诉用户。
+      const firstUrl = pluginCode.value.match(/https?:\/\/[^\s"'`]+/)?.[0];
+      if (desktop && firstUrl) {
+        void call("plugin_http", {
+          req: {
+            url: firstUrl,
+            method: "GET",
+            headers: [],
+            body: null,
+            body_base64: null,
+          },
+        })
+          .then(() =>
+            s.toast("已探测：插件服务器可达，可以直接搜索入库"),
+          )
+          .catch(() =>
+            s.toast(
+              "提醒：插件服务器当前直连不可达，搜索会报错——开着代理工具的话，请打开它的「系统代理」再试",
+            ),
+          );
+      }
       resetPluginDraft();
       const source = s.sources.find((item) => item.id === imported.id);
       if (source) pluginSearchSource.value = source;
@@ -1513,6 +1534,38 @@ async function onEarCurate() {
   const n = s.recommendations.length;
   s.toast(n ? `搭子给你挑了 ${n} 首，轨道上听。` : "搭子没挑出来，稍后再试。");
 }
+
+/** 耳形主题：封面（默认）/ 地平线 / 螺旋（调音师视图）。?theme= 供 e2e 直达。 */
+type EarTheme = "cover" | "horizon" | "spiral";
+const earTheme = ref<EarTheme>(
+  (() => {
+    const url = new URLSearchParams(window.location.search).get("theme");
+    if (url === "cover" || url === "horizon" || url === "spiral") return url;
+    const saved = localStorage.getItem("awake.earTheme");
+    return saved === "horizon" || saved === "spiral" ? saved : "cover";
+  })(),
+);
+function setEarTheme(t: EarTheme) {
+  earTheme.value = t;
+  try {
+    localStorage.setItem("awake.earTheme", t);
+  } catch {}
+}
+const earLiked = computed(() => Boolean(s.now && s.favorites.has(s.now.id)));
+function onEarSeek(frac: number) {
+  const d = s.playback.duration || s.now?.duration || 0;
+  if (d > 0) void s.seek(frac * d);
+}
+function onEarVolume(v: number) {
+  s.volume = v;
+  void s.setVolume();
+}
+function onEarLike() {
+  if (s.now) void s.favorite(s.now);
+}
+function onEarQueuePlay(t: Track) {
+  void s.start(t);
+}
 const earPicks = computed<EarPick[]>(() => {
   if (earCurated.value && s.recommendations.length)
     return s.recommendations.slice(0, 3).map((r) => ({
@@ -2149,21 +2202,35 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <EarView
+  <EarStage
     v-if="view === 'ear'"
+    :theme="earTheme"
+    @update:theme="setEarTheme"
     :gains="s.gains"
     :bypassed="bypassed"
     :ask="earAsk"
     :busy="tuneBusy"
     :track="earTrack"
+    :now="s.now"
     :position="s.playback.position"
     :duration="s.playback.duration"
+    :playing="s.playing"
     :picks="earPicks"
     :source="earSource"
     :headphone="earHeadphone"
     :prior="earPrior"
     :summary="soundSummary.headline"
     :stale-hint="s.curveInfo?.stale_hint || ''"
+    :levels="earLevels"
+    :ghosts="earGhostList"
+    :curating="s.curating"
+    :sheet="earSheetOpen"
+    @update:sheet="earSheetOpen = $event"
+    :liked="earLiked"
+    :volume="s.volume"
+    :lyrics="s.now?.lyrics || ''"
+    :queue="s.queue"
+    :queue-index="s.queueIndex"
     @hold="onEarHold"
     @release="onEarRelease"
     @vote="onEarVote"
@@ -2174,17 +2241,19 @@ onUnmounted(() => {
     @wake="onEarWake"
     @toggle="void s.toggle()"
     @go-list="goList"
-    :sheet="earSheetOpen"
-    @update:sheet="earSheetOpen = $event"
-    :playing="s.playing"
     @preset="onEarPreset"
     @remember="onEarRemember"
     @forget="onEarForget"
-    :ghosts="earGhostList"
     @ghost="onEarGhost"
-    :curating="s.curating"
     @curate="onEarCurate"
-    :levels="earLevels"
+    @seek="onEarSeek"
+    @volume="onEarVolume"
+    @like="onEarLike"
+    @open-library="go('library')"
+    @next="void s.next()"
+    @previous="void s.previous()"
+    @queue-play="onEarQueuePlay"
+    @open-lab="go('sound')"
   />
   <div v-else class="app-shell">
     <input
@@ -4355,6 +4424,22 @@ onUnmounted(() => {
             >
               <Icon name="sliders" /><span>调整声音</span
             ><kbd>{{ view === "ear" ? "耳形" : "声音实验室" }}</kbd></button
+            ><button
+              @click="
+                commandOpen = false;
+                go('library');
+              "
+            >
+              <Icon name="disc" /><span>音乐曲库</span
+            ><kbd>全部曲目</kbd></button
+            ><button
+              @click="
+                commandOpen = false;
+                go('sources');
+              "
+            >
+              <Icon name="folder" /><span>音乐来源</span
+            ><kbd>Plex · 插件 · NAS</kbd></button
             ><button
               @click="
                 go('agent');

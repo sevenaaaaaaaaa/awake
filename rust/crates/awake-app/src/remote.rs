@@ -60,13 +60,21 @@ impl Access {
         Ok(url)
     }
     fn client(&self) -> Result<Client> {
-        Ok(Client::builder()
-            .connect_timeout(Duration::from_secs(8))
-            .timeout(Duration::from_secs(25))
-            .redirect(reqwest::redirect::Policy::none())
-            // 只有用户为这个来源明确勾选时才放宽证书校验，且只影响该来源自己的 Client。
-            .danger_accept_invalid_certs(self.source.trust_self_signed)
-            .build()?)
+        // WebDAV / fnOS 常在局域网：net::apply 会按系统代理的排除名单跳过私网主机，
+        // 不会把 NAS 流量推给代理。代理工具自身没配排除段时由用户设置承担。
+        let host = Url::parse(&self.source.url)
+            .ok()
+            .and_then(|u| u.host_str().map(|h| h.to_string()));
+        Ok(crate::net::apply(
+            Client::builder()
+                .connect_timeout(Duration::from_secs(8))
+                .timeout(Duration::from_secs(25))
+                .redirect(reqwest::redirect::Policy::none())
+                // 只有用户为这个来源明确勾选时才放宽证书校验，且只影响该来源自己的 Client。
+                .danger_accept_invalid_certs(self.source.trust_self_signed),
+            host.as_deref(),
+        )
+        .build()?)
     }
     fn request(&self, client: &Client, method: Method, url: Url) -> RequestBuilder {
         let req = client.request(method, url);

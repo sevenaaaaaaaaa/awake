@@ -70,4 +70,6 @@ backup-*.tgz
 
 # 本机杂项
 .DS_Store
+.mimosa/
+.video_agent/
 # ─── 闸门结束 ───

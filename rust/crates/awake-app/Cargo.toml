@@ -24,7 +24,7 @@ cpal.workspace = true
 awake-core = { path = "../awake-core" }
 parking_lot = "0.12"
 rtrb = "0.3.2"
-reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls", "socks"] }
 roxmltree = "0.20"
 md-5 = "0.10"
 sha2 = "0.10"
@@ -40,3 +40,4 @@ objc2 = "0.5"
 objc2-app-kit = { version = "0.2", features = ["NSWindow", "NSButton", "NSControl", "NSResponder", "NSView"] }
 security-framework = "3"
 core-foundation = "0.10"
+system-configuration = "0.5"

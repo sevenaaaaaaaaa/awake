@@ -31,6 +31,7 @@ mod headphone_catalog;
 mod insight;
 mod intelligence;
 mod media_info;
+mod net;
 mod news;
 mod playback;
 mod playlist_import;

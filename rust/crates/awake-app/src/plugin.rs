@@ -492,13 +492,18 @@ pub fn plugin_http_blocking(req: PluginHttpRequest) -> Result<PluginHttpResponse
         return Err("插件请求体超过 2 MB 上限".into());
     }
 
-    let client = reqwest::blocking::Client::builder()
-        .connect_timeout(std::time::Duration::from_secs(8))
-        .timeout(std::time::Duration::from_secs(20))
-        .redirect(reqwest::redirect::Policy::limited(5))
-        .user_agent("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15")
-        .build()
-        .map_err(|_| "无法初始化插件网络客户端".to_string())?;
+    let host = url.host_str().map(|h| h.to_string());
+    let host = url.host_str().map(|h| h.to_string());
+    let client = crate::net::apply(
+        reqwest::blocking::Client::builder()
+            .connect_timeout(std::time::Duration::from_secs(8))
+            .timeout(std::time::Duration::from_secs(20))
+            .redirect(reqwest::redirect::Policy::limited(5))
+            .user_agent("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15"),
+        host.as_deref(),
+    )
+    .build()
+    .map_err(|_| "无法初始化插件网络客户端".to_string())?;
     let mut request = client.request(method, url);
     for (name, value) in &req.headers {
         request = request.header(name, value);
@@ -506,9 +511,16 @@ pub fn plugin_http_blocking(req: PluginHttpRequest) -> Result<PluginHttpResponse
     if !body.is_empty() {
         request = request.body(body);
     }
-    let response = request
-        .send()
-        .map_err(|e| format!("插件请求失败：{}", crate::remote::network_hint(&e)))?;
+    let response = request.send().map_err(|e| {
+        let hint = crate::remote::network_hint(&e);
+        if hint.contains("超时") {
+            format!(
+                "插件请求失败：{hint}；海外站点直连超时——开着代理工具的话，请把它的「系统代理」打开后重试"
+            )
+        } else {
+            format!("插件请求失败：{hint}")
+        }
+    })?;
     let final_url = response.url().clone();
     if !matches!(final_url.scheme(), "http" | "https") {
         return Err("插件请求被重定向到了不支持的地址".into());
@@ -606,6 +618,46 @@ pub async fn plugin_http(req: PluginHttpRequest) -> Result<PluginHttpResponse, S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 真实通道诊断：打一个真实音乐 API，把「在线源全部报错」落到具体错误上。
+    /// 需要联网，默认忽略；排查在线源时用
+    /// `cargo test -p awake-app --lib live_plugin_channel -- --ignored --nocapture` 单独跑。
+    #[test]
+    #[ignore = "hits the live Audiomack API; run manually when diagnosing 在线源"]
+    fn live_plugin_channel_reaches_a_real_music_api() {
+        let urls = [
+            (
+                "audiomack 搜索",
+                "https://api.audiomack.com/v1/search?q=love",
+            ),
+            (
+                "gitee 插件源",
+                "https://gitee.com/maotoumao/MusicFreePlugins/raw/v0.1/dist/audiomack/index.js",
+            ),
+            (
+                "github 原始文件",
+                "https://raw.githubusercontent.com/maotoumao/MusicFreePlugins/master/dist/audiomack/index.js",
+            ),
+        ];
+        for (label, url) in urls {
+            let result = plugin_http_blocking(PluginHttpRequest {
+                url: url.to_string(),
+                method: Some("GET".into()),
+                headers: Vec::new(),
+                body: None,
+                body_base64: None,
+            });
+            match result {
+                Ok(resp) => println!(
+                    "[live] {label}: {} {} ({} bytes)",
+                    resp.status,
+                    resp.url,
+                    resp.body_base64.len() * 3 / 4
+                ),
+                Err(e) => println!("[live] {label}: 报错 → {e}"),
+            }
+        }
+    }
 
     fn scratch(tag: &str) -> (std::path::PathBuf, SharedLibrary) {
         let dir = std::env::temp_dir().join(format!("awake-plugin-{tag}-{}", std::process::id()));
