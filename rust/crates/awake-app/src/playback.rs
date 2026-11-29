@@ -564,7 +564,7 @@ impl SpectrumTap {
     /// 分析线程：把最新一窗按时间顺序拷进 out，返回自上次调用以来新增的样本数。
     /// 返回 0 表示没有新声音（暂停 / 停止），调用方据此发静音帧。
     pub(crate) fn take_window(&self, consumed: &mut u64, out: &mut Vec<f32>) -> u64 {
-        let mut t = self.inner.lock();
+        let t = self.inner.lock();
         let len = t.samples.len();
         let written = t.written;
         out.clear();

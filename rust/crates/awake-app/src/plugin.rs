@@ -493,7 +493,6 @@ pub fn plugin_http_blocking(req: PluginHttpRequest) -> Result<PluginHttpResponse
     }
 
     let host = url.host_str().map(|h| h.to_string());
-    let host = url.host_str().map(|h| h.to_string());
     let client = crate::net::apply(
         reqwest::blocking::Client::builder()
             .connect_timeout(std::time::Duration::from_secs(8))

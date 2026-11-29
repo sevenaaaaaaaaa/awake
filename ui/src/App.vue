@@ -18,6 +18,7 @@ import TelegramSponsored from "./TelegramSponsored.vue";
 import StageInstrument from "./StageInstrument.vue";
 import EqCurveEditor from "./EqCurveEditor.vue";
 import EarStage from "./EarStage.vue";
+import AlbumWall from "./AlbumWall.vue";
 import type { EarPick } from "./types";
 import { BYPASS_KEY, flatGains, hasAudibleEq, isBypassKey } from "./bypassKey";
 import Artwork from "./Artwork.vue";
@@ -1551,6 +1552,36 @@ function setEarTheme(t: EarTheme) {
     localStorage.setItem("awake.earTheme", t);
   } catch {}
 }
+
+/** 曲库专辑墙的呈现：'auto' 跟随耳形主题，或固定五种模式之一。?wall= 供 e2e 直达。 */
+type WallMode = "grid" | "energy" | "film" | "galaxy" | "spectrum";
+const WALL_MODES: WallMode[] = ["grid", "energy", "film", "galaxy", "spectrum"];
+const wallMode = ref<WallMode | "auto">(
+  (() => {
+    const url = new URLSearchParams(window.location.search).get("wall");
+    if (url && (WALL_MODES.includes(url as WallMode) || url === "auto")) return url as WallMode | "auto";
+    const saved = localStorage.getItem("awake.wallMode");
+    return saved && (WALL_MODES.includes(saved as WallMode) || saved === "auto")
+      ? (saved as WallMode | "auto")
+      : "auto";
+  })(),
+);
+const THEME_WALL: Record<EarTheme, WallMode> = { cover: "energy", horizon: "film", spiral: "galaxy" };
+const wallModeEffective = computed<WallMode>(() =>
+  wallMode.value === "auto" ? THEME_WALL[earTheme.value] : wallMode.value,
+);
+function setWallMode(m: WallMode | "auto") {
+  wallMode.value = m;
+  try {
+    localStorage.setItem("awake.wallMode", m);
+  } catch {}
+}
+/** 正在播放的曲目所属专辑（按 专辑名+艺人名 匹配）。 */
+const playingAlbumId = computed<string | null>(() => {
+  const n = s.now;
+  if (!n) return null;
+  return s.albums.find((a) => a.title === n.album && (!a.artist || !n.artist || a.artist === n.artist))?.id ?? null;
+});
 const earLiked = computed(() => Boolean(s.now && s.favorites.has(s.now.id)));
 function onEarSeek(frac: number) {
   const d = s.playback.duration || s.now?.duration || 0;
@@ -2744,29 +2775,25 @@ onUnmounted(() => {
                 {{ option.label }}
               </button>
             </div>
-            <div v-if="libraryMode === 'albums'" class="album-grid">
-              <button
-                v-for="a in libraryAlbums"
-                :key="a.id"
-                class="album-card"
-                @click="openAlbum(a)"
+            <div v-if="libraryMode === 'albums'" class="album-wall-host">
+              <AlbumWall
+                :albums="libraryAlbums"
+                :mode="wallModeEffective"
+                :playing-album-id="playingAlbumId"
+                @open="openAlbum"
+                @mode="setWallMode"
               >
-                <Artwork :path="a.artwork_path" :seed="a.title" /><strong>{{
-                  a.title
-                }}</strong
-                ><small
-                  >{{ a.artist || "未知艺人" }} ·
-                  {{ a.tracks.length }} 首</small
-                >
-              </button>
-              <div v-if="!s.albums.length" class="empty-state">
-                <Icon name="disc" :size="40" />
-                <h2>留一个位置，给你的音乐。</h2>
-                <p>连接本地曲库，开始你的私人聆听空间。</p>
-                <button class="button primary" @click="addMusic()">
-                  添加音乐
-                </button>
-              </div>
+                <template #empty-action>
+                  <button class="button primary" @click="addMusic()">添加音乐</button>
+                </template>
+              </AlbumWall>
+              <label class="wall-auto" title="跟随耳形主题，或固定一种呈现"
+                ><input
+                  type="checkbox"
+                  :checked="wallMode === 'auto'"
+                  @change="setWallMode(($event.target as HTMLInputElement).checked ? 'auto' : 'grid')"
+                />跟随耳形主题（封面→能量场 · 地平线→胶片带 · 螺旋→星系）</label
+              >
             </div>
             <TrackList
               v-else

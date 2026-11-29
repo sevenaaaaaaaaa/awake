@@ -34,6 +34,49 @@ try {
 function persist() {
   localStorage.setItem("awake-taste-v1", JSON.stringify(taste));
 }
+
+// e2e 假曲库（仅浏览器预览 + ?e2e=1）：120 张专辑供专辑墙五模式点验。
+// 桌面端不注入，不伪造真实数据；浏览器 mock 的专辑由曲目派生，走同一条 load_library 流。
+if (!desktop && new URLSearchParams(window.location.search).has("e2e")) {
+  for (let i = 0; i < 120; i++) {
+    const title = `${String.fromCharCode(65 + (i % 26))}-辑 ${String(i + 1).padStart(3, "0")}`;
+    const artist = `艺人 ${1 + (i % 17)}`;
+    const year = 1970 + ((i * 7) % 55);
+    const count = 1 + ((i * 5) % 18);
+    for (let k = 0; k < count; k++) {
+      tracks.push({
+        id: `e2e-track-${i}-${k}`,
+        title: `曲目 ${k + 1}`,
+        artist,
+        album_artist: artist,
+        album: title,
+        genre: "e2e",
+        year,
+        track_number: k + 1,
+        disc_number: 1,
+        duration: 180,
+        sample_rate: 44100,
+        bit_depth: 16,
+        channels: 2,
+        codec: "wav",
+        source_id: "e2e",
+        locator: "",
+        file_size: 0,
+        artwork_path: null,
+        play_count: (i * 13 + k) % 40,
+        favorite: false,
+        is_remote: false,
+      });
+    }
+  }
+  sources.push({
+    id: "e2e",
+    kind: "e2e",
+    name: "e2e 假曲库",
+    url: "浏览器预览注入",
+    track_count: tracks.length,
+  });
+}
 const audio = new Audio();
 let objectUrl: string | undefined;
 let context: AudioContext | undefined;

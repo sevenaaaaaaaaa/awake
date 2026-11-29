@@ -21,8 +21,9 @@ struct SystemProxy {
 static CACHE: Mutex<Option<(Instant, SystemProxy)>> = Mutex::new(None);
 
 /// 读系统代理（scutil --proxy），缓存 3 秒——scutil 每次调用是一次 Mach IPC，
-/// 插件请求可能很密集，不值得每次都读。
-pub fn system_proxy() -> SystemProxy {
+/// 插件请求可能很密集，不值得每次都读。保持私有：pub 接口只留 system_proxy_for，
+/// 免得私有类型漏进公开接口（private_interfaces 警告）。
+fn system_proxy() -> SystemProxy {
     {
         let cache = CACHE.lock();
         if let Some((at, proxy)) = cache.as_ref() {
@@ -52,7 +53,7 @@ fn read_scutil_proxy() -> SystemProxy {
         return proxy;
     };
     let text = String::from_utf8_lossy(&out.stdout);
-    let mut get = |key: &str| -> Option<String> {
+    let get = |key: &str| -> Option<String> {
         text.lines().find_map(|line| {
             let (k, v) = line.split_once(" : ")?;
             k.trim()
@@ -112,7 +113,7 @@ fn read_scutil_proxy() -> SystemProxy {
 fn host_matches_exceptions(host: &str, exceptions: &[String]) -> bool {
     let host = host.trim_start_matches('.').to_lowercase();
     exceptions.iter().any(|pattern| {
-        if let Some(cidr) = pattern.split_once('/') {
+        if pattern.contains('/') {
             return ipv4_in_cidr(&host, pattern);
         }
         if pattern.contains('*') {
