@@ -2158,6 +2158,7 @@ onUnmounted(() => {
     @go-list="goList"
     :sheet="earSheetOpen"
     @update:sheet="earSheetOpen = $event"
+    :playing="s.playing"
     @preset="onEarPreset"
     @remember="onEarRemember"
     @forget="onEarForget"

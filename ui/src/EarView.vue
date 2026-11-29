@@ -40,6 +40,8 @@ const props = defineProps<{
   staleHint: string;
   /** 声音层滑出面板（⌘K 的「调整声音」在耳形里也打开它，不再跳去传统页）。 */
   sheet: boolean;
+  /** 正在出声（暂停时耳朵的呼吸会收敛，让人看得出暂停了）。 */
+  playing: boolean;
   /** 这首歌的旧纹路：本次会话里被换掉的调法，细线留在螺旋上，点一条即套用。 */
   ghosts: Array<{ gains: number[]; label: string }>;
   /** 搭子正在选曲。 */
@@ -102,6 +104,8 @@ const sayInput = ref<HTMLInputElement | null>(null);
 const tipG = ref<SVGGElement | null>(null);
 const tipT = ref<SVGTextElement | null>(null);
 const tipS = ref<SVGTextElement | null>(null);
+const breatheG = ref<SVGGElement | null>(null);
+const haloEl = ref<SVGCircleElement | null>(null);
 
 function el(name: string, attrs: Record<string, string | number>): SVGElement {
   const e = document.createElementNS(NS, name);
@@ -289,67 +293,63 @@ watch(
 );
 
 function wobble(theta: number, now: number): number {
-  if (mode.value === "sleep")
-    return 1.6 * Math.sin(theta * 2.2 + now * 0.0007);
+  if (mode.value === "sleep") return 1.6 * Math.sin(theta * 2.2 + now * 0.0007);
+  const base =
+    0.6 * Math.sin(theta * 5.3 + now * 0.0021) +
+    0.4 * Math.sin(theta * 11.7 - now * 0.0034 + 1.3);
   if (mode.value === "play")
-    return (
-      3.2 *
-      (0.6 * Math.sin(theta * 5.3 + now * 0.0021) +
-        0.4 * Math.sin(theta * 11.7 - now * 0.0034 + 1.3))
-    );
-  return 0;
+    // 出声时明显呼吸；暂停时收敛成一丝活气，让人看得出停了。
+    return (props.playing ? 6 : 1.2) * base;
+  return 2 * base;
 }
 
 function render(now: number) {
   const m = mode.value;
   const k = m === "hold" ? 1 - holdU.value : 1;
   const tMax = THETA_MAX * (1 - Math.pow(1 - drawU, 3));
-  const paths = spiralPaths(props.gains, CX, CY, tMax, k);
-  // 呼吸叠加在色带上：把 wobble 并进位移，重画一遍 boost/cut。
-  if (paths.boost || paths.cut) {
-    const boost: string[] = [];
-    const cut: string[] = [];
-    const steps = 240;
-    const EPS = 0.05;
-    let prevB: [number, number] | null = null;
-    let prevD: [number, number] | null = null;
-    let prevG = 0;
-    for (let s = 0; s <= steps; s++) {
-      const theta = tMax * (s / steps);
-      const g = sampleLive(theta) * k;
-      const b = polar(theta, baseRadius(theta), CX, CY);
-      const d = polar(
-        theta,
-        Math.max(baseRadius(theta) + 13 * g + wobble(theta, now) * (m === "hold" ? 0 : 1), baseRadius(theta) * 0.5),
-        CX,
-        CY,
-      );
-      if (prevB && prevD && (Math.abs(g) > EPS || Math.abs(prevG) > EPS)) {
-        const A = prevB.join(" ");
-        const B = prevD.join(" ");
-        const C = d.join(" ");
-        const D = b.join(" ");
-        if ((prevG >= 0) === (g >= 0)) {
-          (g >= 0 ? boost : cut).push(`M${A}L${B}L${C}L${D}Z`);
-        } else {
-          (prevG >= 0 ? boost : cut).push(`M${A}L${B}L${D}Z`);
-          (prevG >= 0 ? boost : cut).push(`M${A}L${C}L${D}Z`);
-        }
+  // 单循环同时产出：色带（boost/cut）与基线——基线也吃呼吸，平直曲线不会是一潭死水。
+  const boost: string[] = [];
+  const cut: string[] = [];
+  const EPS = 0.05;
+  const steps = 240;
+  let prevB: [number, number] | null = null;
+  let prevD: [number, number] | null = null;
+  let prevG = 0;
+  let baseline = "";
+  for (let s = 0; s <= steps; s++) {
+    const theta = tMax * (s / steps);
+    const g = sampleLive(theta) * k;
+    const bR = baseRadius(theta);
+    // 基线按 35% 幅度呼吸；整耳缩放在 breathe 变换里做。
+    const bp = polar(theta, bR + wobble(theta, now) * 0.35 * k, CX, CY);
+    const d = polar(
+      theta,
+      Math.max(bR + 13 * g + wobble(theta, now) * k, bR * 0.5),
+      CX,
+      CY,
+    );
+    baseline += (s ? "L" : "M") + bp[0].toFixed(1) + " " + bp[1].toFixed(1);
+    if (prevB && prevD && (Math.abs(g) > EPS || Math.abs(prevG) > EPS)) {
+      const A = prevB.join(" ");
+      const B = prevD.join(" ");
+      const C = d.join(" ");
+      const D = bp.join(" ");
+      if ((prevG >= 0) === (g >= 0)) {
+        (g >= 0 ? boost : cut).push(`M${A}L${B}L${C}L${D}Z`);
+      } else {
+        (prevG >= 0 ? boost : cut).push(`M${A}L${B}L${D}Z`);
+        (prevG >= 0 ? boost : cut).push(`M${A}L${C}L${D}Z`);
       }
-      prevB = b;
-      prevD = d;
-      prevG = g;
     }
-    ribbonBoost.value?.setAttribute("d", boost.join(""));
-    glowBoost.value?.setAttribute("d", boost.join(""));
-    ribbonCut.value?.setAttribute("d", cut.join(""));
-  } else {
-    ribbonBoost.value?.setAttribute("d", "");
-    glowBoost.value?.setAttribute("d", "");
-    ribbonCut.value?.setAttribute("d", "");
+    prevB = bp;
+    prevD = d;
+    prevG = g;
   }
-  baselineEl.value?.setAttribute("d", paths.baseline);
-  baselineHit.value?.setAttribute("d", paths.baseline);
+  ribbonBoost.value?.setAttribute("d", boost.join(""));
+  glowBoost.value?.setAttribute("d", boost.join(""));
+  ribbonCut.value?.setAttribute("d", cut.join(""));
+  baselineEl.value?.setAttribute("d", baseline);
+  baselineHit.value?.setAttribute("d", baseline);
   glowBoost.value?.setAttribute("opacity", m === "sleep" ? "0.25" : "0.9");
   baselineEl.value?.setAttribute(
     "stroke",
@@ -359,6 +359,22 @@ function render(now: number) {
   baselineEl.value?.setAttribute(
     "stroke-dasharray",
     m === "ask" ? "7 5" : "none",
+  );
+  // 整耳呼吸：出声时缓胀缓缩，一眼看得出「它在响」。
+  const breath =
+    1 +
+    (m === "play" && props.playing ? 0.011 : m === "sleep" ? 0.005 : 0.004) *
+      Math.sin(now * 0.00105);
+  breatheG.value?.setAttribute(
+    "transform",
+    `translate(${CX} ${CY}) scale(${breath.toFixed(4)}) translate(${-CX} ${-CY})`,
+  );
+  haloEl.value?.setAttribute(
+    "opacity",
+    (
+      0.45 +
+      (m === "play" && props.playing ? 0.3 : 0.08) * Math.sin(now * 0.0013)
+    ).toFixed(3),
   );
 
   // 进度环
@@ -385,8 +401,13 @@ function render(now: number) {
     const d = dotEls[i];
     d.setAttribute("cx", x.toFixed(1));
     d.setAttribute("cy", y.toFixed(1));
-    d.setAttribute("r", (2.3 + Math.abs(props.gains[i]) * 0.72).toFixed(2));
-    d.setAttribute("opacity", on ? "0.55" : "0");
+    // 出声时频段点随呼吸胀缩（±1.4px，按频段错相），一眼看得出「在响」。
+    const pulse =
+      m === "play" && props.playing
+        ? 1.4 * (0.5 + 0.5 * Math.sin(now * 0.004 + i * 0.9))
+        : 0;
+    d.setAttribute("r", (2.3 + Math.abs(props.gains[i]) * 0.72 + pulse).toFixed(2));
+    d.setAttribute("opacity", on ? "0.6" : "0");
   }
   TICK_AT.forEach((f) => {
     const i = EQ_FREQS.indexOf(f);
@@ -668,21 +689,23 @@ function hideTip() {
       </radialGradient>
     </defs>
     <rect width="1680" height="1050" class="bg" />
-    <circle :cx="840" cy="530" r="620" fill="url(#earHalo)" />
+    <circle ref="haloEl" :cx="840" cy="530" r="620" fill="url(#earHalo)" opacity="0.45" />
 
     <circle :cx="840" cy="530" :r="448" class="ring" />
     <path ref="progressEl" class="progress" />
     <g ref="nodesG"></g>
 
-    <g ref="ghostsG" class="ghosts"></g>
-    <path ref="glowBoost" class="ribbon-boost glow" filter="url(#earGlow)" />
-    <path ref="ribbonCut" class="ribbon-cut" />
-    <path ref="ribbonBoost" class="ribbon-boost" />
-    <path ref="baselineEl" class="baseline" />
-    <path ref="baselineHit" class="hit" fill="none" stroke="transparent" stroke-width="24" />
-    <g id="dots"></g>
-    <g id="ticks" class="tick"></g>
-    <g id="peaks" class="peak"></g>
+    <g ref="breatheG">
+      <g ref="ghostsG" class="ghosts"></g>
+      <path ref="glowBoost" class="ribbon-boost glow" filter="url(#earGlow)" />
+      <path ref="ribbonCut" class="ribbon-cut" />
+      <path ref="ribbonBoost" class="ribbon-boost" />
+      <path ref="baselineEl" class="baseline" />
+      <path ref="baselineHit" class="hit" fill="none" stroke="transparent" stroke-width="24" />
+      <g id="dots"></g>
+      <g id="ticks" class="tick"></g>
+      <g id="peaks" class="peak"></g>
+    </g>
 
     <g ref="votesG" class="votes" :opacity="mode === 'ask' ? 1 : 0"></g>
     <g ref="sayG" class="saymenu" :opacity="sayOpen ? 1 : 0"></g>
