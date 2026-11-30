@@ -520,7 +520,7 @@ function render(now: number) {
     hold: ["原样", "松手，回到为你调的那条", ""],
     ask: ["哪一个是你要的？", "点形状作答", ""],
     say: ["", "", props.busy ? "搭子在调…" : "或者挑一个词"],
-    sleep: ["耳朵在睡。", "放一首，唤醒它", "点一下，找一首来放"],
+    sleep: ["耳朵在睡。", "放一首，唤醒它", "点一下就放；上方导航可挑曲库"],
   };
   const lines = T[m];
   c1.value!.textContent = lines[0];
@@ -793,10 +793,7 @@ function hideTip() {
     </g>
     <text ref="readout" x="1644" y="1026" text-anchor="end" class="readout"></text>
   </svg>
-  <button v-if="!sheet" class="sheet-btn" @click="emit('update:sheet', !sheet)">声音</button>
-  <button v-if="!sheet" class="sheet-btn curate" :disabled="curating" @click="emit('curate')">
-    {{ curating ? "搭子在选…" : "搭子选曲" }}
-  </button>
+  <!-- 声音/搭子入口由 EarStage 的导航坞统一承载（0.9.55），这里不再重复挂按钮 -->
   <!-- 说的输入框必须在 SVG 之外：SVG 命名空间里的 HTML 控件不渲染（0.9.46 就是这么丢的）。 -->
   <input
     ref="sayInput"
@@ -965,29 +962,6 @@ function hideTip() {
   font-size: 10px;
   fill: var(--dim);
   font-family: var(--mono);
-}
-.sheet-btn {
-  position: fixed;
-  right: 28px;
-  top: 62px;
-  height: 30px;
-  padding: 0 14px;
-  border-radius: 999px;
-  border: 1px solid var(--line);
-  background: var(--raised);
-  color: var(--muted);
-  font-size: 12px;
-  transition: border-color 180ms, color 180ms;
-}
-.sheet-btn:hover {
-  border-color: var(--accent);
-  color: var(--text);
-}
-.sheet-btn.curate {
-  top: 98px;
-}
-.sheet-btn:disabled {
-  opacity: 0.6;
 }
 .sheet-enter-active,
 .sheet-leave-active {

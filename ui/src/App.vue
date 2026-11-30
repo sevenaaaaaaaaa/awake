@@ -1028,6 +1028,11 @@ const filtered = computed(() =>
       .includes(query.value.toLowerCase()),
   ),
 );
+/** ⌘K 面板把测试音沉底：先给用户自己的音乐，测试信号只在搜索命中时以分组出现。 */
+const commandMine = computed(() => filtered.value.filter((t) => !isDemoTrack(t)));
+const commandDemos = computed(() =>
+  query.value ? filtered.value.filter(isDemoTrack).slice(0, 4) : [],
+);
 const favoriteTracks = computed(() =>
   s.tracks.filter((t) => s.favorites.has(t.id)),
 );
@@ -1523,9 +1528,38 @@ function onEarPick(pick: EarPick) {
     s.queue.find((x) => x.id === pick.id);
   if (t) void s.start(t);
 }
-/** 睡着时点了一下耳朵 = 找一首来放。 */
+/**
+ * 内置声学测试信号（Awake Lab 示例曲库）。它们是校准工具，不是音乐：
+ * 搜索与「随便放一首」默认跳过，避免首屏被测试音占满（0.9.55 交互批判）。
+ */
+function isDemoTrack(t: Track): boolean {
+  return t.artist === "Awake Lab" || t.locator.includes("DemoMusic");
+}
+/**
+ * 「随便放一首」：推荐优先，其次跳过测试音的曲库曲目；
+ * 库里真的什么都没有时引导去「音乐来源」——而不是弹一个搜索框。
+ */
+async function playSomething() {
+  const rec = s.recommendations.map((r) => r.track);
+  if (rec.length) {
+    await s.start(rec[0], rec);
+    return;
+  }
+  const mine = s.tracks.find((t) => !isDemoTrack(t));
+  if (mine) {
+    await s.start(mine, s.tracks.filter((t) => !isDemoTrack(t)));
+    return;
+  }
+  if (s.tracks.length) {
+    await s.start(s.tracks[0], s.tracks); // 只剩测试音也放——用户可能就是想听校准信号
+    return;
+  }
+  go("sources");
+  s.toast("曲库还是空的——先在这里添加你的音乐来源。");
+}
+/** 睡着时点了一下耳朵 = 真的放一首（0.9.55 起不再弹搜索框）。 */
 function onEarWake() {
-  commandOpen.value = true;
+  void playSomething();
 }
 /** 搭子就地选曲：本地兜底离线也能跑（真云策展需要配置服务）。 */
 const earCurated = ref(false);
@@ -2281,6 +2315,8 @@ onUnmounted(() => {
     @volume="onEarVolume"
     @like="onEarLike"
     @open-library="go('library')"
+    @open-sources="go('sources')"
+    @play-something="playSomething"
     @next="void s.next()"
     @previous="void s.previous()"
     @queue-play="onEarQueuePlay"
@@ -4427,22 +4463,11 @@ onUnmounted(() => {
               placeholder="搜索歌曲、艺人、专辑…"
               aria-label="命令搜索"
           /></label>
-          <div class="command-results">
-            <button
-              v-for="t in filtered.slice(0, 8)"
-              :key="t.id"
-              @click="
-                s.start(t, filtered);
-                commandOpen = false;
-              "
-            >
-              <Icon name="music" /><span
-                >{{ t.title }}<small>{{ t.artist }}</small></span
-              ><Icon name="play" />
-            </button>
-            <p v-if="query && !filtered.length" class="list-empty">
-              没有找到“{{ query }}”。
-            </p>
+          <!--
+            快捷动作钉在搜索结果之上（0.9.55）：过去它们被 9 首测试音挤到
+            400px 滚动区外，首屏用户根本看不见「曲库 / 来源 / 添加音乐」在哪。
+          -->
+          <div class="command-actions">
             <button
               @click="
                 commandOpen = false;
@@ -4458,7 +4483,7 @@ onUnmounted(() => {
               "
             >
               <Icon name="disc" /><span>音乐曲库</span
-            ><kbd>全部曲目</kbd></button
+            ><kbd>专辑墙</kbd></button
             ><button
               @click="
                 commandOpen = false;
@@ -4466,7 +4491,7 @@ onUnmounted(() => {
               "
             >
               <Icon name="folder" /><span>音乐来源</span
-            ><kbd>Plex · 插件 · NAS</kbd></button
+            ><kbd>本地 · Plex · NAS · 插件</kbd></button
             ><button
               @click="
                 go('agent');
@@ -4474,9 +4499,61 @@ onUnmounted(() => {
               "
             >
               <Icon name="spark" /><span>让搭子为我选曲</span
-              ><Icon name="arrow" />
-            </button></div
-        ></template>
+            ><kbd>说一句心情</kbd>
+            </button>
+          </div>
+          <div class="command-results">
+            <template v-if="!s.tracks.length">
+              <div class="command-empty">
+                <p class="list-empty">曲库还是空的——先添加你的音乐来源。</p>
+                <button
+                  class="button primary"
+                  @click="
+                    commandOpen = false;
+                    go('sources');
+                  "
+                >
+                  <Icon name="plus" />添加音乐来源
+                </button>
+              </div>
+            </template>
+            <template v-else>
+              <button
+                v-for="t in commandMine.slice(0, 8)"
+                :key="t.id"
+                @click="
+                  s.start(t, commandMine);
+                  commandOpen = false;
+                "
+              >
+                <Icon name="music" /><span
+                  >{{ t.title }}<small>{{ t.artist }}</small></span
+                ><Icon name="play" />
+              </button>
+              <p
+                v-if="query && !commandMine.length && !commandDemos.length"
+                class="list-empty"
+              >
+                没有找到“{{ query }}”。
+              </p>
+              <template v-if="commandDemos.length">
+                <p class="command-demo-cap">声学测试信号 · Awake Lab</p>
+                <button
+                  v-for="t in commandDemos"
+                  :key="t.id"
+                  @click="
+                    s.start(t, commandDemos);
+                    commandOpen = false;
+                  "
+                >
+                  <Icon name="music" /><span
+                    >{{ t.title }}<small>{{ t.artist }}</small></span
+                  ><Icon name="play" />
+                </button>
+              </template>
+            </template>
+          </div>
+        </template>
       </section>
     </div>
 

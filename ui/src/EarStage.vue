@@ -71,6 +71,10 @@ const emit = defineEmits<{
   queuePlay: [track: Track];
   openLab: [];
   openLibrary: [];
+  /** 打开「音乐来源」管理页（导航坞）。 */
+  openSources: [];
+  /** 随便放一首：推荐 → 曲目（跳过测试音）→ 没有曲目才引导添加来源。 */
+  playSomething: [];
 }>();
 
 const THEMES: Array<{ id: EarTheme; label: string }> = [
@@ -125,16 +129,42 @@ const lyricsOpen = ref(false);
 </script>
 
 <template>
-  <!-- 主题切换器：三主题常驻右上（在 声音/搭子 按钮之下） -->
-  <div class="themes">
-    <button
-      v-for="t in THEMES"
-      :key="t.id"
-      :class="{ on: theme === t.id }"
-      @click="emit('update:theme', t.id)"
-    >
-      {{ t.label }}
+  <!--
+    导航坞：三主题统一、顶部居中、永远可见。0.9.55 之前主题切换和曲库入口
+    散在角落、螺旋主题甚至没有曲库入口——用户点哪儿都只会碰到搜索框。
+    现在所有显性入口长在这一排胶囊上：主题 · 声音 · 搭子 · 曲库 · 来源 · 传统。
+  -->
+  <div class="dock" role="navigation" aria-label="耳形导航">
+    <div class="dock-group">
+      <button
+        v-for="t in THEMES"
+        :key="t.id"
+        :class="{ on: theme === t.id }"
+        @click="emit('update:theme', t.id)"
+      >
+        {{ t.label }}
+      </button>
+    </div>
+    <span class="dock-sep" />
+    <button class="dock-btn" @click="emit('update:sheet', true)">声音</button>
+    <button class="dock-btn" :disabled="curating" @click="emit('curate')">
+      {{ curating ? "搭子在选…" : "搭子" }}
     </button>
+    <button class="dock-btn" @click="emit('openLibrary')">曲库</button>
+    <button class="dock-btn" @click="emit('openSources')">来源</button>
+    <button class="dock-btn" title="传统界面（快捷键 L）" @click="emit('goList')">传统</button>
+  </div>
+
+  <!--
+    空态动作条：没有在放的歌时，把「真的能点」的三个动作摆在明处——
+    随便放一首 / 打开曲库 / 添加音乐。点击屏幕其他位置不再炸出搜索框。
+  -->
+  <div v-if="!now" class="empty-actions" :class="{ low: theme !== 'spiral' }">
+    <button class="ea primary" @click="emit('playSomething')">
+      <span class="ea-play">▶</span>随便放一首
+    </button>
+    <button class="ea" @click="emit('openLibrary')">打开曲库</button>
+    <button class="ea" @click="emit('openSources')">添加音乐</button>
   </div>
 
   <EarCover
@@ -184,14 +214,7 @@ const lyricsOpen = ref(false);
     />
   </transition>
 
-  <!-- 声音 / 搭子 按钮：封面与地平线的入口（螺旋自己有） -->
-  <template v-if="theme !== 'spiral' && !sheet">
-    <button class="stage-btn" @click="emit('update:sheet', true)">声音</button>
-    <button class="stage-btn curate" :disabled="curating" @click="emit('curate')">
-      {{ curating ? "搭子在选…" : "搭子选曲" }}
-    </button>
-    <button class="stage-btn library" @click="emit('openLibrary')">曲库</button>
-  </template>
+  <!-- 声音层与搭子按钮曾按主题各挂一份（0.9.55 起由导航坞统一承载，三主题一致） -->
 
   <EarBar
     v-if="theme !== 'spiral'"
@@ -227,59 +250,94 @@ const lyricsOpen = ref(false);
 </template>
 
 <style scoped>
-.themes {
+/* 顶部导航坞：所有主题共用，一排胶囊说明「你在哪儿、能去哪儿」。 */
+.dock {
   position: fixed;
-  right: 28px;
-  top: 170px;
+  top: 18px;
+  left: 50%;
+  transform: translateX(-50%);
   display: flex;
+  align-items: center;
   gap: 6px;
-  z-index: 25;
-}
-.themes button {
-  height: 28px;
-  padding: 0 12px;
+  padding: 5px 8px;
   border-radius: 999px;
   border: 1px solid var(--line);
-  background: color-mix(in srgb, var(--raised) 60%, transparent);
-  color: var(--dim);
+  background: color-mix(in srgb, var(--raised) 62%, transparent);
+  backdrop-filter: blur(14px);
+  z-index: 26;
+  flex-wrap: wrap;
+  justify-content: center;
+  max-width: min(92vw, 760px);
+}
+.dock-group {
+  display: flex;
+  gap: 4px;
+}
+.dock button {
+  height: 27px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: none;
+  color: var(--muted);
   font-size: 11.5px;
   transition: all 160ms;
+  white-space: nowrap;
 }
-.themes button:hover {
+.dock button:hover {
   color: var(--text);
 }
-.themes button.on {
+.dock-group button.on {
   border-color: var(--accent);
   color: var(--accent);
 }
-.stage-btn {
+.dock-sep {
+  width: 1px;
+  height: 16px;
+  background: var(--line);
+  margin: 0 2px;
+}
+
+/* 空态动作条：三个真实按钮，替代「点哪儿都弹搜索框」的旧行为。 */
+.empty-actions {
   position: fixed;
-  right: 28px;
-  height: 30px;
-  padding: 0 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: 36px;
+  display: flex;
+  gap: 12px;
+  z-index: 26;
+}
+.empty-actions.low {
+  bottom: 108px; /* 封面/地平线有 EarBar，抬高避让 */
+}
+.ea {
+  height: 42px;
+  padding: 0 22px;
   border-radius: 999px;
   border: 1px solid var(--line);
-  background: color-mix(in srgb, var(--raised) 60%, transparent);
+  background: color-mix(in srgb, var(--raised) 66%, transparent);
+  backdrop-filter: blur(14px);
   color: var(--muted);
-  font-size: 12px;
-  transition: all 160ms;
-  z-index: 25;
+  font-size: 13px;
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  transition: all 180ms;
 }
-.stage-btn:first-of-type {
-  top: 62px;
-}
-.stage-btn.curate {
-  top: 98px;
-}
-.stage-btn.library {
-  top: 134px;
-}
-.stage-btn:hover:not(:disabled) {
+.ea:hover {
   border-color: var(--accent);
   color: var(--text);
 }
-.stage-btn:disabled {
-  opacity: 0.6;
+.ea.primary {
+  border-color: color-mix(in srgb, var(--accent) 62%, transparent);
+  color: var(--accent);
+}
+.ea.primary:hover {
+  box-shadow: 0 6px 26px color-mix(in srgb, var(--accent) 32%, transparent);
+}
+.ea-play {
+  font-size: 11px;
 }
 </style>
 

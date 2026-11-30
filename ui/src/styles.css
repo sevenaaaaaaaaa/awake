@@ -1971,9 +1971,52 @@ kbd {
   font-size: 13px;
 }
 .command-results {
-  max-height: 400px;
+  max-height: 340px;
   overflow: auto;
   margin-top: 15px;
+}
+/* ⌘K 快捷动作：钉在搜索结果之上，永不滚出视野（0.9.55 交互批判修复）。 */
+.command-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 15px;
+}
+.command-actions > button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  text-align: left;
+  transition: border-color 160ms, background 160ms;
+}
+.command-actions > button:hover {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--text) 3%, transparent);
+}
+.command-actions > button > span {
+  flex: 1;
+  font-size: 12px;
+  font-weight: 550;
+}
+.command-actions kbd {
+  font-size: 9.5px;
+  color: var(--dim);
+}
+.command-empty {
+  display: grid;
+  gap: 14px;
+  justify-items: center;
+  padding: 18px 0 8px;
+}
+.command-demo-cap {
+  margin: 14px 0 4px;
+  font-size: 10px;
+  letter-spacing: 2px;
+  color: var(--dim);
+  font-family: var(--mono);
 }
 .command-results > button {
   padding: 13px 10px;

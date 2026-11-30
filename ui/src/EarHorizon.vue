@@ -169,7 +169,7 @@ function frame(now: number) {
       <b>{{ now.artist }}</b> · 《{{ now.album }}》{{ now.year ? " · " + now.year : "" }}
     </div>
     <div class="basis" v-if="now">{{ summary || "平直曲线：这首歌没有做任何适配。" }}</div>
-    <div class="basis dim" v-else>点右上「搭子选曲」，或 ⌘K 找一首来放。</div>
+    <div class="basis dim" v-else>点下方「随便放一首」，或从上方「曲库」挑一张专辑。</div>
     <div class="chips" v-if="now">
       <button v-for="c in CHIPS" :key="c.label" class="chip" @click="emit('say', c.phrase)">
         {{ c.label }}

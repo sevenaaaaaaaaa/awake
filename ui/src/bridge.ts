@@ -76,6 +76,44 @@ if (!desktop && new URLSearchParams(window.location.search).has("e2e")) {
     url: "浏览器预览注入",
     track_count: tracks.length,
   });
+  // 内置声学测试信号（与桌面首启自动导入的 Awake Lab 对应），
+  // 供 ⌘K「测试音沉底」行为的点验——它们必须不出现在默认首屏。
+  const TONES = [
+    "低频原点", "中频指针", "高频星尘", "白噪底噪", "粉噪潮汐",
+    "和弦共鸣", "全频扫掠", "低频拍频", "方波泛音",
+  ];
+  TONES.forEach((title, i) => {
+    tracks.push({
+      id: `e2e-tone-${i}`,
+      title,
+      artist: "Awake Lab",
+      album_artist: "Awake Lab",
+      album: "声学测试信号",
+      genre: "tone",
+      year: 2026,
+      track_number: i + 1,
+      disc_number: 1,
+      duration: 30,
+      sample_rate: 44100,
+      bit_depth: 16,
+      channels: 2,
+      codec: "wav",
+      source_id: "e2e-tones",
+      locator: "",
+      file_size: 0,
+      artwork_path: null,
+      play_count: 0,
+      favorite: false,
+      is_remote: false,
+    });
+  });
+  sources.push({
+    id: "e2e-tones",
+    kind: "e2e",
+    name: "Awake Lab 测试信号",
+    url: "浏览器预览注入",
+    track_count: TONES.length,
+  });
 }
 const audio = new Audio();
 let objectUrl: string | undefined;
