@@ -10,6 +10,7 @@
 		018F574549A07914B6459AF8 /* SoundTuning.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9DF7BB55E04797C610C48822 /* SoundTuning.swift */; };
 		01ADAE5AEDE2835F2FAEB285 /* PlaylistImportView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B8CF48452425D64B33864E1 /* PlaylistImportView.swift */; };
 		02F44EB8F1F81DA2CA4EDF7C /* BooksView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EF72FFCC06C06BD7F9859BE /* BooksView.swift */; };
+		0FBC099881CC98812CE18739 /* TagBytes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 73F0F4728FB67A6BD6433103 /* TagBytes.swift */; };
 		10C780493EF301E2FAC2BA2F /* ListeningProfile.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38B4AAC19AB70C0C13663D08 /* ListeningProfile.swift */; };
 		15C5CCFFCFE0820E1B0F3E70 /* PlaylistFetch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 67C90F29C21FA66AA05D4D24 /* PlaylistFetch.swift */; };
 		1756585A673F3DEF1B0C176E /* EditorialHome.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6C0168499CACBDC18A24F40 /* EditorialHome.swift */; };
@@ -139,6 +140,7 @@
 		69B92F59BA7AA316799C4B1F /* SoundSummary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoundSummary.swift; sourceTree = "<group>"; };
 		6B8CF48452425D64B33864E1 /* PlaylistImportView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaylistImportView.swift; sourceTree = "<group>"; };
 		6CA97D5A417B955EE527E610 /* LandscapeStage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LandscapeStage.swift; sourceTree = "<group>"; };
+		73F0F4728FB67A6BD6433103 /* TagBytes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TagBytes.swift; sourceTree = "<group>"; };
 		77ABB0C1958D1969B77F97E7 /* TuningHistoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TuningHistoryView.swift; sourceTree = "<group>"; };
 		78C62F4E4623656837A7005F /* PlayerInstrument.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerInstrument.swift; sourceTree = "<group>"; };
 		817D79843367BFCA224EA56D /* AwakeUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = AwakeUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -285,6 +287,7 @@
 				E2A6E6BA7288E46474438EEC /* SpeechRender.swift */,
 				E0F2E4C7352FA47E7CE2E7AC /* SwipePlayer.swift */,
 				10460FACC283881B12E0E444 /* TabPaging.swift */,
+				73F0F4728FB67A6BD6433103 /* TagBytes.swift */,
 				010B6479A9D277C37E652BF4 /* TelegramService.swift */,
 				F6218DC5481DBA367D313B47 /* TuneSheet.swift */,
 				77ABB0C1958D1969B77F97E7 /* TuningHistoryView.swift */,
@@ -495,6 +498,7 @@
 				CA79B3264CA933FD003508B7 /* SpeechRender.swift in Sources */,
 				E8C36A404A06FB987038951B /* SwipePlayer.swift in Sources */,
 				FC6B3931D1DAF4B31947A894 /* TabPaging.swift in Sources */,
+				0FBC099881CC98812CE18739 /* TagBytes.swift in Sources */,
 				6B9BC687943CCFE3D7AD6EFA /* TelegramService.swift in Sources */,
 				4EA86E9A84292C2311A5E542 /* TuneSheet.swift in Sources */,
 				DE0C9EA241650E9F07DDEDF9 /* TuningHistoryView.swift in Sources */,
@@ -621,7 +625,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 67;
+				CURRENT_PROJECT_VERSION = 68;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = M2H88Z5S5A;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -642,7 +646,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 0.9.55;
+				MARKETING_VERSION = 0.9.56;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -744,7 +748,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 67;
+				CURRENT_PROJECT_VERSION = 68;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = M2H88Z5S5A;
 				ENABLE_NS_ASSERTIONS = NO;
@@ -759,7 +763,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 0.9.55;
+				MARKETING_VERSION = 0.9.56;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";

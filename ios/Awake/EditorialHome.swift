@@ -178,14 +178,26 @@ struct EditorialHome: View {
 /// Song -> Editorial.Track 的唯一映射。
 /// `listenedSeconds` 用「有没有听感评测记录」填：Awake 不记播放次数，
 /// 所以只有评测记录能证明「这首歌被认真听过一遍」。
+///
+/// 0.9.56：内置声学测试信号（Awake 示例 / Awake Lab）在这里就被排除——
+/// 它们是校准工具。首启自动导入后它们永远是「最新加入」，
+/// 「今日精选」会一直被测试音霸占（用户反馈：首页顶部的 awake 没有用）。
 enum EditorialFeed {
+  static func isTestSignal(_ song: Song) -> Bool {
+    song.artist == "Awake 示例" || song.artist == "Awake Lab"
+      || song.album == "声学测试信号"
+      || song.locator.contains("builtin-")
+  }
+
   static func tracks(state: LibraryState) -> [Editorial.Track] {
     let measured = Set(state.listens.map(\.songID))
-    return state.songs.map { song in
-      Editorial.Track(
-        id: song.id, title: song.title, artist: song.artist, album: song.album,
-        duration: song.duration, favorite: song.favorite, addedAt: song.addedAt,
-        listenedSeconds: measured.contains(song.id) ? 1 : 0)
-    }
+    return state.songs
+      .filter { !isTestSignal($0) }
+      .map { song in
+        Editorial.Track(
+          id: song.id, title: song.title, artist: song.artist, album: song.album,
+          duration: song.duration, favorite: song.favorite, addedAt: song.addedAt,
+          listenedSeconds: measured.contains(song.id) ? 1 : 0)
+      }
   }
 }

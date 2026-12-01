@@ -1453,7 +1453,31 @@ enum Secrets {
         }
       }
     }
+    // 0.9.56：MP3 的 USLT/APIC 前封面、FLAC 的 LYRICS/BLOCK_PICTURE 在 AVFoundation
+    // 里 identifier 常为 nil，上面的匹配几乎永远落空（用户看到「歌词全部没有识别出来」）。
+    // 按字节手动解析补齐——只在缺的时候才读文件头（≤8 MB，ID3v2 大封面也够）。
+    if (song.lyrics?.isEmpty ?? true) || song.artwork == nil {
+      let parsed = TagBytes.parse(Self.headData(of: url, limit: 8 * 1024 * 1024) ?? Data())
+      if song.lyrics?.isEmpty ?? true, let text = parsed.lyrics?.trimmingCharacters(in: .whitespacesAndNewlines),
+        !text.isEmpty {
+        song.lyrics = text
+      }
+      if song.artwork == nil, let picture = parsed.frontCover,
+        let artwork = try? MediaArt.persist(
+          picture,
+          directory: url.deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Artwork")) {
+        song.artwork = artwork
+      }
+    }
     return song
+  }
+
+  /// 读文件头（ID3v2 / FLAC metadata blocks 都在头部；大 APIC 也常见于前几 MB）。
+  nonisolated static func headData(of url: URL, limit: Int) -> Data? {
+    guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+    defer { try? handle.close() }
+    return try? handle.read(upToCount: limit)
   }
   nonisolated static func readSidecars(from url: URL, song: inout Song, directory: URL) {
     let manager = FileManager.default
@@ -1461,10 +1485,27 @@ enum Secrets {
       guard let size = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= limit else { return nil }
       return try? Data(contentsOf: file)
     }
+    // 0.9.56：目录级通用名封面（cover/folder/front）只属于「整目录同一张碟」。
+    // 混装目录里拿一张 cover.jpg 套给所有歌，就是「封面大部分都是错的」的主因——
+    // 只有目录里仅此一首音频（标准发行结构）时才允许通用名，否则只认同名 sidecar。
+    var directoryIsSingle: Bool? = nil
+    func singleAudioDirectory() -> Bool {
+      if let cached = directoryIsSingle { return cached }
+      let root = url.deletingLastPathComponent()
+      let count = (try? manager.contentsOfDirectory(atPath: root.path))?
+        .filter { LibraryImport.audioExtensions.contains(($0 as NSString).pathExtension.lowercased()) }
+        .count ?? 0
+      let only = count <= 1
+      directoryIsSingle = only
+      return only
+    }
     if song.artwork == nil {
       let root = url.deletingLastPathComponent()
       let names = [url.deletingPathExtension().lastPathComponent, "cover", "folder", "front", "Cover", "Folder"]
       for name in names {
+        let generic = name == "cover" || name == "folder" || name == "front"
+          || name == "Cover" || name == "Folder"
+        if generic, !singleAudioDirectory() { continue }
         for ext in ["jpg", "jpeg", "png", "webp"] {
           let file = root.appendingPathComponent(name + "." + ext)
           if manager.fileExists(atPath: file.path), let data = bounded(file, limit: 8 * 1024 * 1024),

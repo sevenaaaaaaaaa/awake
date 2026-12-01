@@ -483,6 +483,10 @@ struct NowPlayingView: View {
         VStack(spacing: 0) {
           if let song = player.song {
             heroBlock(song)
+            // 播放可视化条（0.9.56）：封面正下方。iOS 的 AVPlayer 拿不到 PCM，
+            // 这是随播放起伏的动效条，如实表达「正在响」。
+            PlaybackBars(playing: player.playing)
+              .padding(.top, 14)
             LyricsStage(
               song: song, position: player.position, onSeek: { player.seek($0) },
               onEdit: { editingInfo = true }
@@ -1007,6 +1011,7 @@ struct HomeView: View {
         } else {
           // 编排在前：今日精选 / 专题 / 歌单；原来的平铺列表留在后面当「更多」。
           EditorialHome()
+          onlineSection
           AwakeSectionTitle(
             title: "接下来可以听", status: "\(store.state.songs.count) 首可选")
           VStack(spacing: 0) {
@@ -1112,7 +1117,7 @@ struct HomeView: View {
             .font(.footnote)
             .foregroundStyle(Color(hex: store.state.skin.colors.muted))
           Button("开始我的电台", systemImage: "play.fill") {
-            if let first = store.recommendations().first {
+            if let first = store.recommendations().first(where: { !EditorialFeed.isTestSignal($0) }) {
               Task { await playSong(first, store: store, player: player) }
             }
           }.buttonStyle(AwakeButtonStyle()).disabled(store.state.songs.isEmpty || store.busy)
@@ -1125,10 +1130,15 @@ struct HomeView: View {
   /// 四个入口收进一张面板、四行，每行一个去向。
   /// 原来四个胶囊权重完全一样，选哪个只能靠读字；现在一眼是列表，副标题告诉你进去以后做什么。
   /// 只算一次：每行都调 recommendations() 会重复排序整库。
-  private var picks: [Song] { Array(store.recommendations().prefix(12)) }
+  /// 0.9.56：「接下来可以听」跳过内置测试音——它们是校准工具，不是推荐位的内容。
+  private var picks: [Song] {
+    Array(store.recommendations().filter { !EditorialFeed.isTestSignal($0) }.prefix(12))
+  }
 
   /// 只保留没有别处入口的两项。听感反馈在「评测」、听书在「曲库」工具栏，
   /// 这里再放一遍就是同一件事两个入口，动线因此变乱。
+  /// 0.9.56 加「AI 音乐创作」：生成音乐的入口原来只藏在「调音 → 记录」段里，
+  /// 用户反馈「生成音乐的入口没有」——写歌这件事值得一个名字带在首页上。
   private var tools: some View {
     AwakeCard {
       VStack(spacing: 0) {
@@ -1140,11 +1150,56 @@ struct HomeView: View {
         .buttonStyle(.plain)
         Divider().opacity(0.4)
         NavigationLink {
+          LabView()
+        } label: {
+          AwakeRow(icon: "waveform.path", title: "AI 音乐创作", detail: "写一句描述，生成一首纯音乐")
+        }
+        .buttonStyle(.plain)
+        Divider().opacity(0.4)
+        NavigationLink {
           WeeklySummaryView()
         } label: {
           AwakeRow(icon: "chart.bar", title: "本周总结", detail: "这周都听了什么")
         }
         .buttonStyle(.plain)
+      }
+    }
+  }
+
+  /// 在线音乐的推荐位（0.9.56）：插件源的歌原来混进「接下来可以听」的平铺列表里，
+  /// 用户看不出「哪些是在线搜来的」，也没有一个搜歌的固定入口。
+  /// 现在这块只属于在线源：装了插件就有固定位置，没装也给一条到插件管理的路。
+  private var onlineSection: some View {
+    let online = store.state.songs.filter { $0.origin == "plugin" }
+    let firstPlugin = PluginLibrary.shared.plugins.first
+    return Group {
+      if !online.isEmpty || firstPlugin != nil {
+        AwakeSectionTitle(title: "在线音乐", status: online.isEmpty ? "还没搜过" : "\(online.count) 首")
+        AwakeCard {
+          VStack(spacing: 0) {
+            if let firstPlugin {
+              NavigationLink {
+                PluginSearchView(plugin: firstPlugin)
+              } label: {
+                AwakeRow(
+                  icon: "magnifyingglass", title: "搜在线音乐",
+                  detail: firstPlugin.name + " · 直接加进曲库")
+              }
+              .buttonStyle(.plain)
+            }
+            if firstPlugin != nil && !online.isEmpty { Divider().opacity(0.4) }
+            ForEach(online.prefix(4)) { song in
+              SongRow(song: song)
+              Divider().opacity(0.4).padding(.leading, 60)
+            }
+            NavigationLink {
+              PluginsView()
+            } label: {
+              AwakeRow(icon: "puzzlepiece", title: "管理在线源与插件", detail: "插件商店 · 已装插件")
+            }
+            .buttonStyle(.plain)
+          }
+        }
       }
     }
   }

@@ -44,11 +44,11 @@ enum ArtworkPalette {
     context.interpolationQuality = .medium
     context.draw(image, in: CGRect(x: 0, y: 0, width: 1, height: 1))
     let r = CGFloat(pixel[0]) / 255, g = CGFloat(pixel[1]) / 255, b = CGFloat(pixel[2]) / 255
-    // 压一点亮度范围：太黑的环境层看不出呼吸，太亮会盖住文字。
-    // 环境层只做「有一点来自封面」的暗示，所以亮度上限收得比原来低：
-    // 太亮的染色会让播放页看起来像另一套主题。
+    // 压亮度范围：太黑的环境层看不出呼吸，太亮会盖住文字。
+    // 0.9.56 把带宽再收一档（0.20–0.28）：不同封面之间「深浅不一」的反馈，
+    // 就是这一层跟封面走了太远——现在只保留「有一点来自封面」的暗示。
     let luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b
-    let lift = max(0.16, min(0.40, luminance))
+    let lift = max(0.20, min(0.28, luminance))
     let scale = lift / max(0.08, luminance)
     return UIColor(
       red: min(1, r * scale), green: min(1, g * scale), blue: min(1, b * scale), alpha: 1)
@@ -76,19 +76,19 @@ struct PlaybackAmbience: View {
     ZStack {
       Color(hex: store.state.skin.colors.bg)
       // 强度压到主界面同一套色阶能接受的量：以前的 0.62 让播放页像另一套配色，
-      // 现在只留一层能看出「来自封面」的余地，底色仍是皮肤底色。
+      // 0.9.56 再收一档（0.20/0.08）：换歌时背景不再「忽明忽暗」。
       RadialGradient(
-        colors: [tint.opacity(0.30), tint.opacity(0.08), .clear],
+        colors: [tint.opacity(0.20), tint.opacity(0.07), .clear],
         center: UnitPoint(x: 0.22, y: 0.12), startRadius: 0, endRadius: 460
       )
       .scaleEffect(breathing ? 1.12 : 1.0)
-      .opacity(breathing ? 1.0 : 0.78)
+      .opacity(breathing ? 1.0 : 0.82)
       RadialGradient(
-        colors: [tint.opacity(0.14), .clear],
+        colors: [tint.opacity(0.10), .clear],
         center: UnitPoint(x: 0.86, y: 0.62), startRadius: 0, endRadius: 380
       )
       .scaleEffect(breathing ? 1.0 : 1.08)
-      .opacity(breathing ? 0.9 : 0.6)
+      .opacity(breathing ? 0.88 : 0.64)
       // 底部压一层底色，保证歌词与时间在任何封面上都读得清。
       LinearGradient(
         colors: [.clear, Color(hex: store.state.skin.colors.bg).opacity(0.55)],
@@ -369,5 +369,56 @@ struct PlayerTransportDeck: View {
       }
       .accessibilityLabel("下一首")
     }
+  }
+}
+
+// MARK: - 播放可视化
+
+/// 播放可视化条。
+///
+/// 如实说明：iOS 的 AVPlayer 不暴露 PCM（系统限制），桌面那种「播放管线的
+/// 真实频谱」在 iOS 拿不到——这是一组随播放起伏的动效条，表达「正在响」，
+/// 不表达频段能量，也不冒充真频谱。三组错相正弦叠加出自然的高低起伏，
+/// 暂停即静止；减弱动效时是静态中等高度的一排。
+struct PlaybackBars: View {
+  @EnvironmentObject var store: MobileStore
+  @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+  @Environment(\.awakeReducedMotion) private var forcedReduceMotion
+
+  var playing: Bool
+  var barCount = 28
+
+  private var reduceMotion: Bool { systemReduceMotion || forcedReduceMotion }
+  private var accent: Color { Color(hex: store.state.skin.colors.accent) }
+
+  var body: some View {
+    TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !playing || reduceMotion)) {
+      context in
+      let t = context.date.timeIntervalSinceReferenceDate
+      HStack(alignment: .bottom, spacing: 4) {
+        ForEach(0..<barCount, id: \.self) { index in
+          Capsule()
+            .fill(accent.opacity(index % 3 == 0 ? 0.9 : 0.55))
+            .frame(width: 3, height: barHeight(index, at: t))
+        }
+      }
+      .frame(height: 44, alignment: .bottom)
+      .frame(maxWidth: .infinity)
+      .animation(reduceMotion ? nil : .easeInOut(duration: 0.4), value: playing)
+    }
+    .frame(height: 44)
+    .accessibilityHidden(true)
+  }
+
+  /// 三组错相正弦：主波定节奏、副波做抖动、慢波做整体呼吸。
+  private func barHeight(_ index: Int, at t: TimeInterval) -> CGFloat {
+    let base: CGFloat = reduceMotion ? 18 : 6
+    guard playing, !reduceMotion else { return max(6, base) }
+    let x = Double(index)
+    let primary = 0.5 + 0.5 * sin(t * 4.2 + x * 0.62)
+    let secondary = 0.5 + 0.5 * sin(t * 7.7 + x * 1.37)
+    let slow = 0.5 + 0.5 * sin(t * 0.9 + x * 0.21)
+    let energy = 0.30 * primary + 0.16 * secondary + 0.18 * slow
+    return base + CGFloat(energy) * 36
   }
 }
