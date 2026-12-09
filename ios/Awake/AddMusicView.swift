@@ -196,6 +196,9 @@ struct AddMusicView: View {
       .sheet(isPresented: $sourceSheet) {
         SourceEditor(initialKind: sourceKind).environmentObject(store)
       }
+      .onChange(of: store.pendingLibrarySource) { _, value in
+        if value != nil { dismiss() }
+      }
       .task {
         #if DEBUG
           await runE2EHooksIfRequested()

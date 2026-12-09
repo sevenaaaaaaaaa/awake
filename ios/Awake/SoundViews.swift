@@ -131,8 +131,9 @@ struct SoundView: View {
               .foregroundStyle(.secondary)
           }
         }.buttonStyle(.plain)
-      }.padding(20)
-    }.appSurface()
+      }.padding(DS.Space.page)
+    }.contentMargins(.bottom, 120, for: .scrollContent)
+      .appSurface()
       .task(id: sliderRevision) {
         guard needsCommit else { return }
         do { try await Task.sleep(for: .milliseconds(350)) } catch { return }

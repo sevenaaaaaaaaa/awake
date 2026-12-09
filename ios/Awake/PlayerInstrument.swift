@@ -92,7 +92,7 @@ struct ChainStrip: View {
 
 // MARK: - 静默封面
 
-/// 没有封面图时的占位：一块中性面 + 顶部刻度，不用渐变、光斑和标语。
+/// 没有封面图时的唱片占位：按曲名哈希稳定映射到深色质感色板，亮/暗皮肤下都不会呈现刺眼纯白。
 struct PlayerPlate: View {
   @EnvironmentObject var store: MobileStore
   var title: String
@@ -100,44 +100,54 @@ struct PlayerPlate: View {
   var size: CGFloat
   @State private var image: UIImage?
 
-  private var surface: Color { Color(hex: store.state.skin.colors.surface) }
   private var border: Color { Color(hex: store.state.skin.colors.border) }
+
+  private var gradientColors: [Color] {
+    let hash = title.utf8.reduce(UInt32(2166136261)) { ($0 &* 16777619) ^ UInt32($1) }
+    switch Int(hash % 6) {
+    case 0: return [Color(hex: "#2B3A55"), Color(hex: "#151D2B")]
+    case 1: return [Color(hex: "#26463B"), Color(hex: "#11221D")]
+    case 2: return [Color(hex: "#5C3D2E"), Color(hex: "#251812")]
+    case 3: return [Color(hex: "#4B3048"), Color(hex: "#1E131D")]
+    case 4: return [Color(hex: "#27414B"), Color(hex: "#101E24")]
+    default: return [Color(hex: "#3B3936"), Color(hex: "#191817")]
+    }
+  }
 
   var body: some View {
     ZStack {
-      RoundedRectangle(cornerRadius: 6, style: .continuous).fill(surface)
+      LinearGradient(colors: gradientColors, startPoint: .topLeading, endPoint: .bottomTrailing)
       if let image {
         Image(uiImage: image).resizable().scaledToFill()
           .frame(width: size, height: size).clipped()
       } else {
-        VStack(spacing: 0) {
-          Canvas { context, bounds in
-            var x: CGFloat = 0
-            var index = 0
-            while x <= bounds.width {
-              let h: CGFloat = index % 5 == 0 ? bounds.height : bounds.height * 0.55
-              context.fill(
-                Path(CGRect(x: x, y: 0, width: 0.5, height: h)),
-                with: .color(.white.opacity(index % 5 == 0 ? 0.16 : 0.07)))
-              x += 4
-              index += 1
+        ZStack {
+          Circle()
+            .stroke(Color.white.opacity(0.08), lineWidth: 1)
+            .frame(width: size * 0.72, height: size * 0.72)
+          Circle()
+            .stroke(Color.white.opacity(0.05), lineWidth: 1)
+            .frame(width: size * 0.46, height: size * 0.46)
+          VStack(spacing: 6) {
+            Text(String(title.prefix(2)))
+              .font(.system(size: max(18, size * 0.17), weight: .medium, design: .serif))
+              .foregroundStyle(Color.white.opacity(0.88))
+            if size >= 140 {
+              Text(title)
+                .font(.caption)
+                .foregroundStyle(Color.white.opacity(0.55))
+                .lineLimit(1)
+                .padding(.horizontal, 18)
             }
           }
-          .frame(height: size * 0.18)
-          Spacer(minLength: 0)
-          Text(String(title.prefix(2)))
-            .font(.system(size: size * 0.16, weight: .regular, design: .serif))
-            .foregroundStyle(Color(hex: store.state.skin.colors.text).opacity(0.5))
-          Spacer(minLength: 0)
         }
-        .padding(.top, size * 0.05)
       }
     }
     .frame(width: size, height: size)
-    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
     .overlay(
-      RoundedRectangle(cornerRadius: 6, style: .continuous)
-        .stroke(border, lineWidth: 0.5))
+      RoundedRectangle(cornerRadius: 12, style: .continuous)
+        .stroke(border.opacity(0.5), lineWidth: 0.5))
     .accessibilityHidden(true)
     .task(id: artwork) {
       image = nil

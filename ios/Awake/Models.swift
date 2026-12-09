@@ -1501,6 +1501,47 @@ enum Secrets {
     return song
   }
 
+  /// 调用已配置的 AI 模型，把纯文本歌词升级为带 `[mm:ss.xx]` 时间轴的 LRC（结合曲目总时长、前奏/间奏/尾奏结构）。
+  @MainActor func aiSyncLyrics(for songID: String, duration: Double) async throws -> String {
+    guard let idx = state.songs.firstIndex(where: { $0.id == songID }) else {
+      throw AppFailure("找不到这首歌")
+    }
+    let song = state.songs[idx]
+    let raw = song.lyrics?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    let plain = MediaLyrics.plainLines(raw)
+    guard !plain.isEmpty else { throw AppFailure("这首歌还没有纯文本歌词") }
+    let key = try curatorSecret()
+    let total = max(30, Int(round(duration > 0 ? duration : song.duration)))
+    let instruction = """
+      你是音乐歌词时间轴对齐专家。给定歌曲名、艺人、总时长（秒）以及按顺序列出的纯文本歌词行，
+      请结合典型歌曲结构（前奏、主歌、副歌、间奏、尾奏）为每一行分配合理的起始时间戳，
+      输出严格 JSON：{"lrc": "[00:12.00]第一行\\n[00:16.50]第二行..."}。
+      要求：
+      1. 保留原歌词所有文本，不要增删改字；
+      2. 时间戳必须严格递增且在 0 到总时长之间；
+      3. 只返回 JSON 对象。
+      """
+    let out = try await AIService.json(
+      base: state.curatorURL,
+      model: state.curatorModel,
+      key: key,
+      instruction: instruction,
+      payload: [
+        "title": song.title,
+        "artist": song.artist,
+        "duration_seconds": total,
+        "lines": plain,
+      ])
+    guard let lrc = out["lrc"] as? String, !MediaLyrics.parse(lrc).isEmpty else {
+      throw AppFailure("AI 返回的 LRC 时间轴格式无效，请重试")
+    }
+    if let latest = state.songs.firstIndex(where: { $0.id == songID }) {
+      state.songs[latest].lyrics = lrc
+      save()
+    }
+    return lrc
+  }
+
   /// 读文件头（ID3v2 / FLAC metadata blocks 都在头部；大 APIC 也常见于前几 MB）。
   nonisolated static func headData(of url: URL, limit: Int) -> Data? {
     guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }

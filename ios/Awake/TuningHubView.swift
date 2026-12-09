@@ -1,17 +1,12 @@
 import SwiftUI
 
-/// 「调音」= 原「声音」+ 原「评测」，合并成一个入口。
-///
-/// 为什么合并：这两页本来就是同一件事的两半——一半是参数（链路、31 段曲线），
-/// 一半是听感（打分、A/B、跑分）。分在两个 tab 里，用户得自己把
-/// 「我说一句想要什么」「我看到什么参数」「我听完觉得怎样」串起来，
-/// 而串这个正是 agent 该干的活。合并后对话在第一段，曲线与记录是它的两个证据面。
+/// 「调音」Tab：顶部直接呈现紧凑三段切换（对话 / 曲线 / 记录），去掉浪费空间的大标题，
+/// 彻底避免顶部遮挡，并让交互控件成为首屏主角。
 struct TuningHubView: View {
   @EnvironmentObject var store: MobileStore
   @EnvironmentObject var player: MobilePlayer
   @State private var segment = Self.e2eInitialSegment
 
-  /// 验收通道：AWAKE_E2E_SEGMENT=1 直接落在「曲线」段。
   private static var e2eInitialSegment: Int {
     #if DEBUG
       return Int(ProcessInfo.processInfo.environment["AWAKE_E2E_SEGMENT"] ?? "") ?? 0
@@ -20,11 +15,18 @@ struct TuningHubView: View {
     #endif
   }
 
-  private var names: [String] { ["对话", "曲线", "记录"] }
+  private var names: [String] { ["调音", "曲线", "记录"] }
 
   var body: some View {
     VStack(spacing: 0) {
-      segments
+      HStack(spacing: DS.Space.xs) {
+        segments
+        if store.busy { ProgressView().controlSize(.small) }
+      }
+      .padding(.horizontal, DS.Space.page)
+      .padding(.top, DS.Space.s)
+      .padding(.bottom, DS.Space.s)
+
       Group {
         switch segment {
         case 0: TuneSheet(embedded: true)
@@ -35,33 +37,35 @@ struct TuningHubView: View {
       .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
     .appSurface()
-    .navigationTitle("调音")
-    .toolbar { if store.busy { ProgressView() } }
+    .toolbar(.hidden, for: .navigationBar)
   }
 
   private var segments: some View {
-    HStack(spacing: 4) {
+    HStack(spacing: 3) {
       ForEach(names.indices, id: \.self) { index in
+        let active = segment == index
         Button {
-          withAnimation(.easeOut(duration: 0.18)) { segment = index }
+          withAnimation(.easeOut(duration: DS.Motion.quick)) { segment = index }
         } label: {
           Text(names[index])
-            .font(.footnote.weight(segment == index ? .semibold : .regular))
+            .font(.footnote.weight(active ? .semibold : .regular))
             .frame(maxWidth: .infinity, minHeight: 34)
             .foregroundStyle(
-              segment == index
+              active
                 ? Color(hex: store.state.skin.colors.bg)
-                : Color(hex: store.state.skin.colors.text))
+                : Color(hex: store.state.skin.colors.muted))
             .background(
               Capsule().fill(
-                segment == index ? Color(hex: store.state.skin.colors.text) : .clear))
+                active ? Color(hex: store.state.skin.colors.text) : .clear))
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("tuningSegment-\(index)")
-        .accessibilityAddTraits(segment == index ? .isSelected : [])
+        .accessibilityAddTraits(active ? .isSelected : [])
       }
     }
-    .padding(.horizontal, DS.Space.page)
-    .padding(.bottom, DS.Space.xs)
+    .padding(3)
+    .background(Capsule().fill(Color(hex: store.state.skin.colors.surface)))
+    .overlay(Capsule().stroke(Color(hex: store.state.skin.colors.border), lineWidth: 0.6))
   }
 }

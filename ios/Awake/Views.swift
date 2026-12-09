@@ -236,38 +236,55 @@ struct Cover: View {
   @State private var image: UIImage?
   private var palette: [Color] {
     let hash = title.utf8.reduce(UInt32(2166136261)) { ($0 &* 16777619) ^ UInt32($1) }
-    let choice = ["nocturne", "forest", "amber", "rose"].contains(style) ? style : ["nocturne", "forest", "amber", "rose"][Int(hash % 4)]
+    let choices = ["nocturne", "forest", "amber", "rose", "teal", "graphite"]
+    let choice = choices.contains(style) ? style : choices[Int(hash % UInt32(choices.count))]
     switch choice {
-    case "forest": return [Color(hex: "#809783"), Color(hex: "#385e53"), Color(hex: "#122a27")]
-    case "amber": return [Color(hex: "#c4ac75"), Color(hex: "#896a44"), Color(hex: "#302c28")]
-    case "rose": return [Color(hex: "#c69b95"), Color(hex: "#815c71"), Color(hex: "#302537")]
-    default: return [Color(hex: "#8a9db9"), Color(hex: "#465775"), Color(hex: "#172132")]
+    case "forest": return [Color(hex: "#2A4D41"), Color(hex: "#152822")]
+    case "amber": return [Color(hex: "#6B4B2E"), Color(hex: "#2B1D13")]
+    case "rose": return [Color(hex: "#5A3548"), Color(hex: "#24151E")]
+    case "teal": return [Color(hex: "#264653"), Color(hex: "#112128")]
+    case "graphite": return [Color(hex: "#3A3D45"), Color(hex: "#181A1E")]
+    default: return [Color(hex: "#2C3E5E"), Color(hex: "#141D2E")]
     }
   }
   var body: some View {
-    ZStack(alignment: .bottomLeading) {
+    ZStack {
       LinearGradient(colors: palette, startPoint: .topLeading, endPoint: .bottomTrailing)
-      Circle().fill(RadialGradient(colors: [Color(hex: "#ffedd2").opacity(0.9), Color(hex: "#ebcba7").opacity(0.2), .clear], center: .center, startRadius: 0, endRadius: size * 0.2))
-        .frame(width: size * 0.4, height: size * 0.4).position(x: size * 0.7, y: size * 0.32)
-      Canvas { context, bounds in
-        for i in 0..<9 {
-          let inset = Double(i) * bounds.width * 0.055
-          let rect = CGRect(x: -bounds.width * 0.3 - inset, y: bounds.height * 0.4 - inset * 0.2, width: bounds.width * 1.5 + inset * 2, height: bounds.height * 0.8 + inset)
-          context.stroke(Path(ellipseIn: rect), with: .color(.white.opacity(0.08 + Double(i % 3) * 0.025)), lineWidth: max(0.5, bounds.width / 600))
+      if let image {
+        Image(uiImage: image).resizable().scaledToFill().frame(width: size, height: size).clipped()
+      } else {
+        ZStack {
+          Circle()
+            .stroke(Color.white.opacity(0.10), lineWidth: max(0.6, size / 80))
+            .frame(width: size * 0.68, height: size * 0.68)
+          if size >= 110 {
+            VStack(alignment: .leading, spacing: 4) {
+              Spacer()
+              Text(String(title.prefix(24)))
+                .font(.system(size: max(12, size * 0.105), weight: .semibold, design: .serif))
+                .foregroundStyle(.white.opacity(0.92))
+                .lineLimit(2)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+            .padding(size * 0.09)
+          } else {
+            Text(String(title.prefix(1)))
+              .font(.system(size: max(13, size * 0.36), weight: .medium, design: .serif))
+              .foregroundStyle(.white.opacity(0.86))
+          }
         }
       }
-      if size >= 150 {
-        VStack(alignment: .leading, spacing: 8) {
-          Text(String(title.prefix(32))).font(.system(size: size * 0.085, weight: .medium, design: .serif)).lineLimit(3)
-          Text("PERSONAL SOUND ARCHIVE").font(.system(size: max(6, size * 0.024), weight: .medium)).tracking(1.5)
-        }.foregroundStyle(.white.opacity(0.95)).padding(size * 0.09)
-      }
-      if let image { Image(uiImage: image).resizable().scaledToFill().frame(width: size, height: size).clipped() }
-    }.frame(width: size, height: size).clipShape(RoundedRectangle(cornerRadius: size * 0.075))
-      .accessibilityHidden(true).task(id: artwork) {
-        image = nil
-        if let url = store.artworkURL(artwork) { image = UIImage(contentsOfFile: url.path) }
-      }
+    }
+    .frame(width: size, height: size)
+    .clipShape(RoundedRectangle(cornerRadius: max(8, size * 0.12), style: .continuous))
+    .overlay(
+      RoundedRectangle(cornerRadius: max(8, size * 0.12), style: .continuous)
+        .stroke(Color.white.opacity(0.08), lineWidth: 0.5))
+    .accessibilityHidden(true)
+    .task(id: artwork) {
+      image = nil
+      if let url = store.artworkURL(artwork) { image = UIImage(contentsOfFile: url.path) }
+    }
   }
 }
 struct MiniPlayer: View {
@@ -483,7 +500,8 @@ struct NowPlayingView: View {
               stageContent(song)
             case .lyrics:
               LyricsStage(
-                song: song, position: player.position, onSeek: { player.seek($0) },
+                song: song, position: player.position, duration: player.duration,
+                onSeek: { player.seek($0) },
                 onEdit: { editingInfo = true }
               )
               .padding(.horizontal, 24)
@@ -571,7 +589,7 @@ struct NowPlayingView: View {
         }
         .padding(.top, 12)
         .frame(maxWidth: .infinity)
-        LyricPreviewLine(song: song, position: player.position) {
+        LyricPreviewLine(song: song, position: player.position, duration: player.duration) {
           withAnimation(.easeInOut(duration: DS.Motion.quick)) { page = .lyrics }
         }
         .padding(.top, 6)
@@ -1019,14 +1037,10 @@ struct RoutePicker: UIViewRepresentable {
 struct HomeView: View {
   @EnvironmentObject var store: MobileStore
   @EnvironmentObject var player: MobilePlayer
-  @ObservedObject private var pluginLibrary = PluginLibrary.shared
 
   var body: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: DS.Space.l) {
-        // 有歌可排时首屏交给「今日精选」：hero 的「开始我的电台」和精选回答的是同一句话，
-        // 两块并排等于把同一个问题问两遍，还把专题挤到了 tab 托盘下面。
-        // 正在播放时 hero 仍然在最上面——那时候它说的是「接着听」，是另一件事。
         if player.song != nil || store.state.songs.isEmpty {
           hero
         }
@@ -1037,9 +1051,7 @@ struct HomeView: View {
             actionTitle: "去添加音乐",
             action: { store.requestedTab = 3 })
         } else {
-          // 编排在前：今日精选 / 专题 / 歌单；原来的平铺列表留在后面当「更多」。
           EditorialHome()
-          onlineSection
           AwakeSectionTitle(
             title: "接下来可以听", status: "\(store.state.songs.count) 首可选")
           VStack(spacing: 0) {
@@ -1072,15 +1084,10 @@ struct HomeView: View {
       .padding(.horizontal, DS.Space.page)
       .padding(.vertical, DS.Space.m)
     }
-    // 底部要给 tab 托盘 + mini player 让位：首页现在是横滑卡片，
-    // 不留余量时最后一组卡的副标题会被压在托盘下面（上一张截图里就被挡住了）。
     .contentMargins(.bottom, 120, for: .scrollContent)
     .appSurface()
-    // 与曲库、设置同一套页面标题：大标题 + 内容从标题下开始。
-    .navigationTitle("为你")
-    .toolbar { if store.busy { ProgressView() } }
+    .toolbar(.hidden, for: .navigationBar)
     .onAppear {
-      pluginLibrary.loadIfNeeded()
       logEditorialScene()
     }
   }
@@ -1196,90 +1203,6 @@ struct HomeView: View {
       }
     }
   }
-
-  /// 在线音乐源板块：统一展示已安装插件、已连接在线服务器（Plex / Subsonic / WebDAV / Telegram）
-  /// 以及最近在线曲目；未配置时也常驻显示入口，不再静默隐藏。
-  private var onlineSection: some View {
-    let onlineSongs = store.state.songs.filter { $0.origin == "plugin" }
-    let plugins = pluginLibrary.plugins
-    let servers = store.state.sources
-    let totalOnlineCount = onlineSongs.count
-      + store.state.songs.filter { song in
-        guard let sid = song.sourceID else { return false }
-        return servers.contains(where: { $0.id == sid })
-      }.count
-    let statusText: String = {
-      if totalOnlineCount > 0 { return "\(totalOnlineCount) 首" }
-      if !plugins.isEmpty || !servers.isEmpty { return "\(plugins.count + servers.count) 个源" }
-      return "未配置"
-    }()
-
-    return Group {
-      AwakeSectionTitle(title: "在线音乐", status: statusText)
-      AwakeCard {
-        VStack(spacing: 0) {
-          if let firstPlugin = plugins.first {
-            NavigationLink {
-              PluginSearchView(plugin: firstPlugin)
-            } label: {
-              AwakeRow(
-                icon: "magnifyingglass", title: "搜在线音乐",
-                detail: plugins.count > 1
-                  ? "\(firstPlugin.name) 等 \(plugins.count) 个插件 · 点开即播"
-                  : "\(firstPlugin.name) · 点开即播")
-            }
-            .buttonStyle(.plain)
-            Divider().opacity(0.4)
-          }
-
-          ForEach(servers) { source in
-            let count = store.state.songs.filter { $0.sourceID == source.id }.count
-            Button {
-              store.pendingLibrarySource = source.id
-            } label: {
-              AwakeRow(
-                icon: "server.rack",
-                title: source.name,
-                detail: source.kind.uppercased(),
-                status: count > 0 ? "\(count) 首" : nil)
-            }
-            .buttonStyle(.plain)
-            Divider().opacity(0.4)
-          }
-
-          if !onlineSongs.isEmpty {
-            ForEach(onlineSongs.prefix(4)) { song in
-              SongRow(song: song)
-              Divider().opacity(0.4).padding(.leading, 60)
-            }
-          }
-
-          NavigationLink {
-            PluginsView()
-          } label: {
-            AwakeRow(
-              icon: "puzzlepiece",
-              title: plugins.isEmpty ? "安装在线音乐插件" : "管理在线插件",
-              detail: plugins.isEmpty ? "导入或订阅 MusicFree 兼容插件" : "已装 \(plugins.count) 个插件")
-          }
-          .buttonStyle(.plain)
-
-          if servers.isEmpty {
-            Divider().opacity(0.4)
-            NavigationLink {
-              AddMusicView()
-            } label: {
-              AwakeRow(
-                icon: "plus.circle",
-                title: "连接在线服务器",
-                detail: "Plex · Subsonic · WebDAV · Telegram")
-            }
-            .buttonStyle(.plain)
-          }
-        }
-      }
-    }
-  }
 }
 
 struct SongRow: View {
@@ -1327,34 +1250,57 @@ struct SongRow: View {
 struct LibraryView: View {
   @EnvironmentObject var store: MobileStore
   @EnvironmentObject var player: MobilePlayer
+  @ObservedObject private var pluginLibrary = PluginLibrary.shared
   @State private var picking: ImportTarget?
   @State private var importingPlaylist = false
+  @State private var addingSource = false
   @State private var query = ""
-  /// 只看某一个来源；nil 表示全部来源。
+  /// 筛选标识：nil = 全部；"__local__" = 本地；"__online__" = 在线插件；"__plex__" = Plex；其余为具体 source.id。
   @State private var sourceFilter: String?
-  /// 生效的来源范围；有搜索词时跨全部来源（规则在 LibraryFilter，视图不另写一套）。
   private var scopeSourceID: String? {
     LibraryFilter.scope(sourceID: sourceFilter, query: query)
+  }
+  private func matchesFilter(_ song: Song, filter: String?) -> Bool {
+    guard let filter else { return true }
+    switch filter {
+    case "__local__":
+      return song.sourceID == nil && song.origin != "plugin"
+    case "__online__":
+      return song.origin == "plugin"
+    case "__plex__":
+      return store.state.sources.contains(where: { $0.id == song.sourceID && $0.kind == "plex" })
+    default:
+      return song.sourceID == filter
+    }
   }
   var filtered: [Song] {
     let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
     return store.state.songs.filter { song in
-      guard scopeSourceID == nil || song.sourceID == scopeSourceID else { return false }
+      guard matchesFilter(song, filter: scopeSourceID) else { return false }
       return trimmed.isEmpty
         || (song.title + song.artist + song.album).localizedCaseInsensitiveContains(trimmed)
     }
   }
   /// 顶部横幅与空态文案的唯一来源。
   private var filterDecision: LibraryFilter.Decision {
-    let sourceCount =
-      sourceFilter.map { id in store.state.songs.filter { $0.sourceID == id }.count } ?? 0
+    let sourceCount = sourceFilter.map { id in
+      store.state.songs.filter { matchesFilter($0, filter: id) }.count
+    } ?? 0
     return LibraryFilter.decide(
       sourceID: sourceFilter, sourceName: filteredSourceName, sourceCount: sourceCount,
       query: query, totalCount: store.state.songs.count, matchCount: filtered.count)
   }
-  /// 当前筛选来源的曲目数，用来在筛选条上直接回答「我加的那个来源进来了几首」。
   private func count(in source: MusicSource) -> Int {
     store.state.songs.filter { $0.sourceID == source.id }.count
+  }
+  private var localCount: Int {
+    store.state.songs.filter { $0.sourceID == nil && $0.origin != "plugin" }.count
+  }
+  private var onlinePluginCount: Int {
+    store.state.songs.filter { $0.origin == "plugin" }.count
+  }
+  private var plexCount: Int {
+    store.state.songs.filter { matchesFilter($0, filter: "__plex__") }.count
   }
   var body: some View {
     List {
@@ -1368,14 +1314,61 @@ struct LibraryView: View {
         ScrollView(.horizontal, showsIndicators: false) {
           HStack(spacing: DS.Space.xs) {
             filterChip(title: "全部", count: store.state.songs.count, id: nil)
+            filterChip(title: "本地", count: localCount, id: "__local__")
+            filterChip(title: "在线源", count: onlinePluginCount, id: "__online__")
+            if !store.state.sources.contains(where: { $0.kind == "plex" }) {
+              filterChip(title: "Plex", count: plexCount, id: "__plex__")
+            }
             ForEach(store.state.sources) { source in
               filterChip(title: source.name, count: count(in: source), id: source.id)
             }
+            Button {
+              addingSource = true
+            } label: {
+              HStack(spacing: 4) {
+                Image(systemName: "plus").font(.caption.weight(.semibold))
+                Text("添加源").font(.footnote.weight(.medium))
+              }
+              .foregroundStyle(Color(hex: store.state.skin.colors.accent))
+              .padding(.horizontal, 12)
+              .frame(minHeight: 34)
+              .background(Capsule().fill(Color(hex: store.state.skin.colors.surface)))
+              .overlay(Capsule().stroke(Color(hex: store.state.skin.colors.border), lineWidth: 0.6))
+            }
+            .buttonStyle(.plain)
           }
           .padding(.vertical, 2)
         }
         .accessibilityIdentifier("librarySourceFilter")
-        .tabSwipeExempt()
+        if sourceFilter == "__online__" {
+          if let firstPlugin = pluginLibrary.plugins.first {
+            NavigationLink {
+              PluginSearchView(plugin: firstPlugin)
+            } label: {
+              AwakeRow(
+                icon: "magnifyingglass", title: "搜索在线音乐",
+                detail: "\(firstPlugin.name) · 点击搜索结果即播")
+            }
+          } else {
+            NavigationLink {
+              PluginsView()
+            } label: {
+              AwakeRow(
+                icon: "puzzlepiece", title: "安装在线音乐插件",
+                detail: "导入或订阅 MusicFree 兼容插件后即可搜播")
+            }
+          }
+        }
+        if sourceFilter == "__plex__", !store.state.sources.contains(where: { $0.kind == "plex" }) {
+          Button {
+            addingSource = true
+          } label: {
+            AwakeRow(
+              icon: "play.rectangle.on.rectangle", title: "连接 Plex 音乐库",
+              detail: "登录 Plex 账号或填写 Token 即可导入")
+          }
+          .buttonStyle(.plain)
+        }
         // 筛选是隐藏状态时，用户会在列表中部以为「库空了、搜索坏了」。所以它必须常显一行字。
         if let banner = filterDecision.bannerText {
           HStack(spacing: 6) {
@@ -1462,7 +1455,11 @@ struct LibraryView: View {
     } onFail: { error, _ in
       if (error as NSError).code != NSUserCancelledError { store.message = error.localizedDescription }
     }
-    .appSurface().navigationTitle("音乐资料库").searchable(text: $query, prompt: "曲名、艺人或专辑").toolbar {
+    .appSurface()
+    .navigationTitle("")
+    .navigationBarTitleDisplayMode(.inline)
+    .searchable(text: $query, prompt: "曲名、艺人或专辑")
+    .toolbar {
       NavigationLink {
         BooksHubView()
       } label: {
@@ -1476,7 +1473,10 @@ struct LibraryView: View {
         .accessibilityIdentifier("importMusic")
     }.sheet(isPresented: $importingPlaylist) {
       PlaylistImportView().environmentObject(store).environmentObject(player)
+    }.sheet(isPresented: $addingSource) {
+      AddMusicView().environmentObject(store)
     }.onAppear {
+      pluginLibrary.loadIfNeeded()
       adoptPendingSource()
       applyE2ELibraryScene()
       logE2EFilter()
@@ -1574,7 +1574,12 @@ struct LibraryView: View {
   /// 当前筛选来源的名字；没筛或来源已删除时给一句能读的兜底。
   private var filteredSourceName: String {
     guard let sourceFilter else { return "这个来源" }
-    return store.state.sources.first { $0.id == sourceFilter }?.name ?? "这个来源"
+    switch sourceFilter {
+    case "__local__": return "本地"
+    case "__online__": return "在线源"
+    case "__plex__": return "Plex"
+    default: return store.state.sources.first { $0.id == sourceFilter }?.name ?? "这个来源"
+    }
   }
 
   /// 刚连上来源（或在添加页点了某一行）时，把列表筛到这个来源。

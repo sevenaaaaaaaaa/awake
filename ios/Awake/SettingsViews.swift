@@ -383,7 +383,7 @@ struct SettingsView: View {
       if (error as NSError).code != NSUserCancelledError { store.message = error.localizedDescription }
     }
     .glassRows()
-    .navigationTitle("设置")
+    .toolbar(.hidden, for: .navigationBar)
     .navigationDestination(isPresented: $showAddMusic) {
       AddMusicView().environmentObject(store)
     }
@@ -554,6 +554,12 @@ struct SourceEditor: View {
   var telegramReady: Bool {
     url.range(of: "/v1/libraries/[a-f0-9]{24}/?$", options: .regularExpression) != nil
   }
+  private var canConnect: Bool {
+    !busy
+      && !name.trimmingCharacters(in: .whitespaces).isEmpty
+      && !url.trimmingCharacters(in: .whitespaces).isEmpty
+      && (kind != "telegram" || telegramReady)
+  }
   /// 把文件夹里扫到的配置填进表单。凭据字段刻意留空：配置文件里没有、也不该有密码。
   func applyPrefill() {
     guard let config = prefill else { return }
@@ -626,8 +632,9 @@ struct SourceEditor: View {
                 }
               }
             }
-            if !plexNote.isEmpty {
-              Text(plexNote).font(.caption).foregroundStyle(.secondary)
+            if canConnect {
+              Button("保存并扫描此 Plex 服务器") { Task { await connect() } }
+                .font(.subheadline.weight(.semibold))
             }
             Text("登录只用于换取这台服务器的访问 Token；密码不会保存在手机上，Token 存入钥匙串。授权在 Safari 完成。换一条线路可解决 plex.direct 不可达。")
               .font(.caption2).foregroundStyle(.secondary)
@@ -665,13 +672,21 @@ struct SourceEditor: View {
           if !error.isEmpty { Text(error).foregroundStyle(.red).accessibilityIdentifier("sourceError") }
           if busy { ProgressView("正在读取自己的曲库…") }
           Button("连接并扫描") { Task { await connect() } }
-            .disabled(busy || name.trimmingCharacters(in: .whitespaces).isEmpty || url.isEmpty || (kind == "telegram" && !telegramReady))
+            .disabled(!canConnect)
             .accessibilityIdentifier("connectSource")
         }
       }.appSurface().onAppear {
       if prefill == nil, kind != initialKind { kind = initialKind }
     }
-      .navigationTitle("添加音乐来源").toolbar { Button("完成") { dismiss() }.disabled(busy) }
+      .navigationTitle("添加音乐来源")
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) {
+          Button("取消") { dismiss() }.disabled(busy)
+        }
+        ToolbarItem(placement: .confirmationAction) {
+          Button("完成") { Task { await connect() } }.disabled(!canConnect)
+        }
+      }
       .onAppear { applyPrefill() }
       .task {
         #if DEBUG
@@ -793,9 +808,30 @@ struct SourceEditor: View {
           && ($0.section ?? "") == (source.section ?? "")
       }
       if let existing { source.id = existing.id }
-      let songs = try await SourceService.scan(
-        source, secret: secret, artwork: store.artworkDirectory)
+      // 先把来源记录和凭据安全落盘，再扫描曲库：即使首次扫描因网络波动或超长耗时失败，
+      // 用户已添加的服务器记录也不会凭空消失，可以直接在来源列表里点刷新重试。
       try Secrets.set(secret, account: "source." + source.id)
+      do {
+        let beforeSave = store.state
+        var saved = store.state
+        if let existing, let index = saved.sources.firstIndex(where: { $0.id == existing.id }) {
+          saved.sources[index] = source
+        } else if !saved.sources.contains(where: { $0.id == source.id }) {
+          saved.sources.append(source)
+        }
+        store.state = saved
+        do { try store.persist() } catch { store.state = beforeSave; throw error }
+      }
+      let songs: [Song]
+      do {
+        songs = try await SourceService.scan(
+          source, secret: secret, artwork: store.artworkDirectory)
+      } catch {
+        let reason = error.localizedDescription
+        self.error = "已保存「\(source.name)」，但首次扫描失败：\(reason)。可稍后在曲库或设置里刷新。"
+        store.message = self.error
+        return
+      }
       let previous = store.state
       var next = store.state
       if let existing {
@@ -809,14 +845,14 @@ struct SourceEditor: View {
         next.songs.removeAll { $0.sourceID == existing.id }
         next.songs.append(contentsOf: merged)
       } else {
-        next.sources.append(source)
+        if !next.sources.contains(where: { $0.id == source.id }) {
+          next.sources.append(source)
+        }
         next.songs.append(contentsOf: songs)
       }
       store.state = next
       do { try store.persist() } catch { store.state = previous; throw error }
       secret = ""
-      // 连完必须让用户看见结果：切到曲库、列表筛到这个来源。
-      // 之前只 dismiss()，曲目被追加在列表末尾，来源越多越难找，看起来就是「加了但看不到」。
       let added = next.songs.filter { $0.sourceID == source.id }.count
       store.message = "「\(source.name)」已加入 \(added) 首，正在为你显示这个来源。"
       store.pendingLibrarySource = source.id

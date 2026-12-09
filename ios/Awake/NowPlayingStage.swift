@@ -142,7 +142,7 @@ struct HeroArtwork: View {
 
 // MARK: - 跟随歌词
 
-/// 歌词舞台：全屏独立态，同时支持时间轴 LRC 滚动与纯文本歌词，不再强截断为单行。
+/// 歌词舞台：全屏独立态，同时支持 LRC 精确同步与纯文本进度自动滚动，并集成一键 AI 生成时间轴。
 struct LyricsStage: View {
   @EnvironmentObject var store: MobileStore
   @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
@@ -150,14 +150,39 @@ struct LyricsStage: View {
 
   var song: Song
   var position: Double
+  var duration: Double
   var onSeek: (Double) -> Void
   var onEdit: () -> Void
+
+  @State private var syncingAI = false
+  @State private var aiNote = ""
 
   private var reduceMotion: Bool { systemReduceMotion || forcedReduceMotion }
   private var rawLyrics: String { song.lyrics?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
   private var lines: [LyricLine] { MediaLyrics.parseCached(rawLyrics) }
   private var plainLines: [String] { lines.isEmpty ? MediaLyrics.plainLines(rawLyrics) : [] }
   private var current: Int { MediaLyrics.currentIndex(lines, at: position) ?? 0 }
+
+  private var aiReady: Bool {
+    !store.state.curatorModel.isEmpty && store.state.curatorURL == store.state.curatorCredentialEndpoint
+  }
+
+  /// 纯文本歌词按歌曲总时长估算当前行（前 5% 前奏、中间 90% 均匀推进、末 5% 尾奏），
+  /// 即使尚未生成 LRC 时间轴，歌词也能随歌曲播放平滑滚动与高亮。
+  private var estimatedPlainIndex: Int {
+    guard !plainLines.isEmpty else { return 0 }
+    let total = max(1, duration > 0 ? duration : song.duration)
+    let start = total * 0.05
+    let span = max(1, total * 0.90)
+    let ratio = max(0, min(0.9999, (position - start) / span))
+    return min(plainLines.count - 1, max(0, Int(ratio * Double(plainLines.count))))
+  }
+
+  private func estimatedPlainTime(for index: Int) -> Double {
+    guard !plainLines.isEmpty else { return 0 }
+    let total = max(1, duration > 0 ? duration : song.duration)
+    return total * 0.05 + (Double(index) / Double(plainLines.count)) * total * 0.90
+  }
 
   var body: some View {
     Group {
@@ -228,24 +253,109 @@ struct LyricsStage: View {
   }
 
   private var plainStage: some View {
-    ScrollView(showsIndicators: false) {
-      VStack(alignment: .leading, spacing: 14) {
-        Text("纯文本歌词 · 无时间轴")
-          .font(.caption)
-          .foregroundStyle(Color(hex: store.state.skin.colors.muted).opacity(0.75))
-          .padding(.top, 12)
-        ForEach(Array(plainLines.enumerated()), id: \.offset) { _, line in
-          Text(line)
-            .font(.body)
-            .foregroundStyle(Color(hex: store.state.skin.colors.text).opacity(0.9))
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
+    VStack(spacing: 8) {
+      HStack(spacing: 8) {
+        Text("进度估算同步")
+          .font(.caption2)
+          .foregroundStyle(Color(hex: store.state.skin.colors.muted))
+        Spacer(minLength: 0)
+        Button {
+          Task { await runAISync() }
+        } label: {
+          HStack(spacing: 5) {
+            if syncingAI {
+              ProgressView().controlSize(.mini)
+            } else {
+              Image(systemName: "sparkles").font(.caption2)
+            }
+            Text(syncingAI ? "AI 对齐中…" : "AI 生成精确时间轴")
+              .font(.caption.weight(.medium))
+          }
+          .foregroundStyle(Color(hex: store.state.skin.colors.text))
+          .padding(.horizontal, 10)
+          .padding(.vertical, 6)
+          .background(Capsule().fill(Color(hex: store.state.skin.colors.surface).opacity(0.85)))
+          .overlay(Capsule().stroke(Color(hex: store.state.skin.colors.border), lineWidth: 0.5))
         }
-        Color.clear.frame(height: 60)
+        .buttonStyle(.plain)
+        .disabled(syncingAI)
       }
-      .padding(.horizontal, 4)
+      .padding(.top, 6)
+
+      if !aiNote.isEmpty {
+        Text(aiNote)
+          .font(.caption2)
+          .foregroundStyle(Color(hex: store.state.skin.colors.muted))
+          .frame(maxWidth: .infinity, alignment: .leading)
+      }
+
+      ScrollViewReader { proxy in
+        ScrollView(showsIndicators: false) {
+          LazyVStack(alignment: .leading, spacing: 18) {
+            Color.clear.frame(height: 36)
+            ForEach(Array(plainLines.enumerated()), id: \.offset) { index, line in
+              let isCurrent = index == estimatedPlainIndex
+              Button {
+                onSeek(estimatedPlainTime(for: index))
+              } label: {
+                Text(line)
+                  .font(isCurrent ? .title3.weight(.semibold) : .body)
+                  .foregroundStyle(
+                    isCurrent
+                      ? Color(hex: store.state.skin.colors.text)
+                      : Color(hex: store.state.skin.colors.muted).opacity(0.62))
+                  .multilineTextAlignment(.leading)
+                  .fixedSize(horizontal: false, vertical: true)
+                  .frame(maxWidth: .infinity, alignment: .leading)
+                  .padding(.vertical, 2)
+                  .contentShape(Rectangle())
+              }
+              .buttonStyle(.plain)
+              .id(index)
+            }
+            Color.clear.frame(height: 120)
+          }
+          .padding(.horizontal, 4)
+        }
+        .mask(
+          LinearGradient(
+            stops: [
+              .init(color: .clear, location: 0),
+              .init(color: .black, location: 0.08),
+              .init(color: .black, location: 0.88),
+              .init(color: .clear, location: 1),
+            ], startPoint: .top, endPoint: .bottom)
+        )
+        .onAppear { proxy.scrollTo(estimatedPlainIndex, anchor: .center) }
+        .onChange(of: estimatedPlainIndex) { _, next in
+          if reduceMotion {
+            proxy.scrollTo(next, anchor: .center)
+          } else {
+            withAnimation(.easeOut(duration: 0.28)) {
+              proxy.scrollTo(next, anchor: .center)
+            }
+          }
+        }
+      }
     }
     .accessibilityLabel("歌词")
+  }
+
+  @MainActor
+  private func runAISync() async {
+    guard aiReady else {
+      aiNote = "请先在「设置 → AI 模型」中配置模型与密钥，即可一键生成 LRC 时间轴。"
+      return
+    }
+    syncingAI = true
+    aiNote = ""
+    defer { syncingAI = false }
+    do {
+      _ = try await store.aiSyncLyrics(for: song.id, duration: duration)
+      aiNote = ""
+    } catch {
+      aiNote = "AI 对齐失败：" + error.localizedDescription
+    }
   }
 
   private var emptyState: some View {
@@ -271,11 +381,12 @@ struct LyricsStage: View {
   }
 }
 
-/// 封面主屏里的单行歌词预览：有歌词时展示当前句，轻点切入全屏歌词态。
+/// 封面主屏里的单行歌词预览：同步 LRC 或纯文本估算行都实时更新，轻点切入全屏歌词态。
 struct LyricPreviewLine: View {
   @EnvironmentObject var store: MobileStore
   var song: Song
   var position: Double
+  var duration: Double
   var onTap: () -> Void
 
   private var previewText: String? {
@@ -286,7 +397,12 @@ struct LyricPreviewLine: View {
       return synced[idx].text
     }
     if let first = synced.first { return first.text }
-    return MediaLyrics.plainLines(raw).first
+    let plain = MediaLyrics.plainLines(raw)
+    guard !plain.isEmpty else { return nil }
+    let total = max(1, duration > 0 ? duration : song.duration)
+    let ratio = max(0, min(0.9999, (position - total * 0.05) / max(1, total * 0.90)))
+    let idx = min(plain.count - 1, max(0, Int(ratio * Double(plain.count))))
+    return plain[idx]
   }
 
   var body: some View {
