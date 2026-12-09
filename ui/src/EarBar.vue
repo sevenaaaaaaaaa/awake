@@ -134,16 +134,18 @@ function vol(e: Event) {
   left: 0;
   right: 0;
   bottom: 0;
-  height: 96px;
+  height: 84px;
   display: grid;
-  grid-template-columns: minmax(300px, 1.1fr) auto minmax(300px, 1fr);
-  grid-template-rows: 1fr 14px;
+  grid-template-columns: minmax(240px, 1fr) auto minmax(240px, 1fr);
+  grid-template-rows: 1fr 12px;
   align-items: center;
-  padding: 0 40px 8px;
-  column-gap: 24px;
-  row-gap: 6px;
+  padding: 6px 32px 6px;
+  column-gap: 20px;
+  row-gap: 4px;
   z-index: 30;
-  background: linear-gradient(transparent, color-mix(in srgb, var(--bg) 62%, transparent) 45%);
+  border-top: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
+  background: color-mix(in srgb, var(--bg) 82%, transparent);
+  backdrop-filter: blur(18px);
 }
 /* 进度条独占底行：不再横穿曲目缩略图与音量滑块（0.9.53 遮挡修复） */
 .now {
@@ -195,19 +197,18 @@ function vol(e: Event) {
   transform: scale(1.06);
 }
 .play {
-  width: 56px;
-  height: 56px;
+  width: 46px;
+  height: 46px;
   border-radius: 50%;
   background: var(--accent);
   color: var(--on-accent);
   display: grid;
   place-items: center;
-  box-shadow: 0 8px 30px color-mix(in srgb, var(--accent) 45%, transparent);
-  transition: transform 160ms, box-shadow 160ms;
+  transition: transform 150ms, opacity 150ms;
 }
 .play:hover {
-  transform: scale(1.05);
-  box-shadow: 0 10px 40px color-mix(in srgb, var(--accent) 60%, transparent);
+  transform: scale(1.04);
+  opacity: 0.92;
 }
 .side {
   display: flex;
@@ -263,7 +264,6 @@ function vol(e: Event) {
   height: 3px;
   border-radius: 2px;
   background: var(--accent);
-  box-shadow: 0 0 10px color-mix(in srgb, var(--accent) 70%, transparent);
 }
 .progress .knob {
   position: absolute;

@@ -78,9 +78,9 @@ const emit = defineEmits<{
 }>();
 
 const THEMES: Array<{ id: EarTheme; label: string }> = [
-  { id: "cover", label: "封面" },
-  { id: "horizon", label: "地平线" },
-  { id: "spiral", label: "螺旋" },
+  { id: "cover", label: "唱片" },
+  { id: "horizon", label: "声波" },
+  { id: "spiral", label: "调音螺旋" },
 ];
 
 // ── 螺旋透传 ──
@@ -129,13 +129,14 @@ const lyricsOpen = ref(false);
 </script>
 
 <template>
-  <!--
-    导航坞：三主题统一、顶部居中、永远可见。0.9.55 之前主题切换和曲库入口
-    散在角落、螺旋主题甚至没有曲库入口——用户点哪儿都只会碰到搜索框。
-    现在所有显性入口长在这一排胶囊上：主题 · 声音 · 搭子 · 曲库 · 来源 · 传统。
-  -->
-  <div class="dock" role="navigation" aria-label="耳形导航">
-    <div class="dock-group">
+  <!-- 沉浸舞台顶栏：左返回主壳，中三段视图切换，右声音/搭子两个轻动作。 -->
+  <header class="stage-topbar" role="navigation" aria-label="沉浸舞台导航">
+    <button class="back-btn" title="返回曲库与主界面 (Esc / L)" @click="emit('goList')">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+      <span>返回</span>
+    </button>
+
+    <div class="mode-switch">
       <button
         v-for="t in THEMES"
         :key="t.id"
@@ -145,20 +146,15 @@ const lyricsOpen = ref(false);
         {{ t.label }}
       </button>
     </div>
-    <span class="dock-sep" />
-    <button class="dock-btn" @click="emit('update:sheet', true)">声音</button>
-    <button class="dock-btn" :disabled="curating" @click="emit('curate')">
-      {{ curating ? "搭子在选…" : "搭子" }}
-    </button>
-    <button class="dock-btn" @click="emit('openLibrary')">曲库</button>
-    <button class="dock-btn" @click="emit('openSources')">来源</button>
-    <button class="dock-btn" title="传统界面（快捷键 L）" @click="emit('goList')">传统</button>
-  </div>
 
-  <!--
-    空态动作条：没有在放的歌时，把「真的能点」的三个动作摆在明处——
-    随便放一首 / 打开曲库 / 添加音乐。点击屏幕其他位置不再炸出搜索框。
-  -->
+    <div class="top-actions">
+      <button class="top-btn" @click="emit('update:sheet', true)">声音</button>
+      <button class="top-btn" :disabled="curating" @click="emit('curate')">
+        {{ curating ? "选曲中…" : "搭子" }}
+      </button>
+    </div>
+  </header>
+
   <div v-if="!now" class="empty-actions" :class="{ low: theme !== 'spiral' }">
     <button class="ea primary" @click="emit('playSomething')">
       <span class="ea-play">▶</span>随便放一首
@@ -250,94 +246,144 @@ const lyricsOpen = ref(false);
 </template>
 
 <style scoped>
-/* 顶部导航坞：所有主题共用，一排胶囊说明「你在哪儿、能去哪儿」。 */
-.dock {
+.stage-topbar {
   position: fixed;
-  top: 18px;
-  left: 50%;
-  transform: translateX(-50%);
-  display: flex;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 60px;
+  padding: 12px 24px 0 84px; /* 避开 macOS 窗口红绿灯 */
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
   align-items: center;
-  gap: 6px;
-  padding: 5px 8px;
-  border-radius: 999px;
-  border: 1px solid var(--line);
-  background: color-mix(in srgb, var(--raised) 62%, transparent);
-  backdrop-filter: blur(14px);
   z-index: 26;
-  flex-wrap: wrap;
-  justify-content: center;
-  max-width: min(92vw, 760px);
-}
-.dock-group {
-  display: flex;
-  gap: 4px;
-}
-.dock button {
-  height: 27px;
-  padding: 0 12px;
-  border-radius: 999px;
-  border: 1px solid transparent;
-  background: none;
-  color: var(--muted);
-  font-size: 11.5px;
-  transition: all 160ms;
-  white-space: nowrap;
-}
-.dock button:hover {
-  color: var(--text);
-}
-.dock-group button.on {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-.dock-sep {
-  width: 1px;
-  height: 16px;
-  background: var(--line);
-  margin: 0 2px;
+  pointer-events: none;
 }
 
-/* 空态动作条：三个真实按钮，替代「点哪儿都弹搜索框」的旧行为。 */
+.back-btn,
+.mode-switch,
+.top-actions {
+  pointer-events: auto;
+}
+
+.back-btn {
+  justify-self: start;
+  height: 32px;
+  padding: 0 12px 0 8px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
+  background: color-mix(in srgb, var(--surface) 72%, transparent);
+  backdrop-filter: blur(12px);
+  color: var(--muted);
+  font-size: 12.5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  transition: color 150ms, border-color 150ms;
+}
+
+.back-btn:hover {
+  color: var(--text);
+  border-color: var(--accent);
+}
+
+.mode-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
+  background: color-mix(in srgb, var(--surface) 72%, transparent);
+  backdrop-filter: blur(12px);
+}
+
+.mode-switch button {
+  height: 26px;
+  padding: 0 13px;
+  border-radius: 999px;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  transition: all 150ms;
+  white-space: nowrap;
+}
+
+.mode-switch button:hover {
+  color: var(--text);
+}
+
+.mode-switch button.on {
+  background: var(--raised);
+  color: var(--text);
+  font-weight: 500;
+}
+
+.top-actions {
+  justify-self: end;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.top-btn {
+  height: 32px;
+  padding: 0 13px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
+  background: color-mix(in srgb, var(--surface) 72%, transparent);
+  backdrop-filter: blur(12px);
+  color: var(--muted);
+  font-size: 12px;
+  transition: color 150ms, border-color 150ms;
+}
+
+.top-btn:hover:not(:disabled) {
+  color: var(--text);
+  border-color: var(--accent);
+}
+
+.top-btn:disabled {
+  opacity: 0.5;
+}
+
 .empty-actions {
   position: fixed;
   left: 50%;
   transform: translateX(-50%);
   bottom: 36px;
   display: flex;
-  gap: 12px;
+  gap: 10px;
   z-index: 26;
 }
 .empty-actions.low {
-  bottom: 108px; /* 封面/地平线有 EarBar，抬高避让 */
+  bottom: 98px;
 }
 .ea {
-  height: 42px;
-  padding: 0 22px;
+  height: 38px;
+  padding: 0 18px;
   border-radius: 999px;
   border: 1px solid var(--line);
-  background: color-mix(in srgb, var(--raised) 66%, transparent);
-  backdrop-filter: blur(14px);
+  background: color-mix(in srgb, var(--surface) 82%, transparent);
+  backdrop-filter: blur(12px);
   color: var(--muted);
   font-size: 13px;
   display: inline-flex;
   align-items: center;
-  gap: 9px;
-  transition: all 180ms;
+  gap: 8px;
+  transition: all 160ms;
 }
 .ea:hover {
   border-color: var(--accent);
   color: var(--text);
 }
 .ea.primary {
-  border-color: color-mix(in srgb, var(--accent) 62%, transparent);
-  color: var(--accent);
-}
-.ea.primary:hover {
-  box-shadow: 0 6px 26px color-mix(in srgb, var(--accent) 32%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 60%, transparent);
+  color: var(--text);
 }
 .ea-play {
-  font-size: 11px;
+  font-size: 10px;
 }
 </style>
 

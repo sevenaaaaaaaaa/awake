@@ -1,4 +1,5 @@
 import AVFoundation
+import Accelerate
 import Combine
 import MediaPlayer
 import os
@@ -18,6 +19,8 @@ struct RouteInfo: Equatable {
   @Published private(set) var duration: Double = 0
   @Published private(set) var route = RouteInfo()
   @Published private(set) var preamp: Float = 0
+  @Published private(set) var spectrum: [Float] = Array(repeating: 0, count: 28)
+  @Published private(set) var hasLiveSpectrum = false
   @Published var error = ""
   @Published var volume: Float = 0.7 { didSet { engine.mainMixerNode.outputVolume = volume } }
   @Published private(set) var enhancement = EnhancementState()
@@ -55,6 +58,8 @@ struct RouteInfo: Equatable {
   private var gains = Array(repeating: Float(0), count: 31), apo = ""
   private var snapshot = EQSnapshot()
   private var lastPresented: EQSnapshot?
+  private let analyzer = SpectrumAnalyzer(bands: 28)
+  private var tapInstalled = false
   init() {
     engine.attach(node)
     engine.attach(eq)
@@ -316,12 +321,14 @@ struct RouteInfo: Equatable {
       ) { [weak self] _ in Task { @MainActor in self?.finished(token: token) } }
       scheduleNext()
       applyEQ()
+      installSpectrumTap()
       engine.prepare()
       if startPlaying {
         try engine.start()
         node.play()
       }
       playing = startPlaying
+      hasLiveSpectrum = true
       error = ""
       refreshRoute()
       nowPlaying()
@@ -333,6 +340,9 @@ struct RouteInfo: Equatable {
   /// 回退播放：AVPlayer 直出，不经过 31 段 EQ。
   /// 目的只有一个——解码器不认的本地文件也能播放、能进出队列。
   private func startFallback(at: Int, from: Double, startPlaying: Bool) {
+    removeSpectrumTap()
+    hasLiveSpectrum = false
+    spectrum = Array(repeating: 0, count: 28)
     let url = queue[at].1
     let item = AVPlayerItem(url: url)
     let player = AVPlayer(playerItem: item)
@@ -415,6 +425,28 @@ struct RouteInfo: Equatable {
     fallback?.pause()
     fallback = nil
   }
+
+  private func installSpectrumTap() {
+    removeSpectrumTap()
+    let mixer = engine.mainMixerNode
+    let format = mixer.outputFormat(forBus: 0)
+    guard format.sampleRate > 0, format.channelCount > 0 else { return }
+    let analyzer = self.analyzer
+    mixer.installTap(onBus: 0, bufferSize: 1024, format: nil) { [weak self] buffer, _ in
+      guard let bands = analyzer.process(buffer) else { return }
+      Task { @MainActor [weak self] in
+        guard let self, self.playing else { return }
+        self.spectrum = bands
+      }
+    }
+    tapInstalled = true
+  }
+
+  private func removeSpectrumTap() {
+    guard tapInstalled else { return }
+    engine.mainMixerNode.removeTap(onBus: 0)
+    tapInstalled = false
+  }
   private func scheduleNext() {
     guard queue.indices.contains(index + 1), queue[index].0.segmentStart == nil,
       queue[index + 1].0.segmentStart == nil, files.count < 2,
@@ -454,6 +486,7 @@ struct RouteInfo: Equatable {
       position = duration
       node.pause()
       engine.pause()
+      spectrum = Array(repeating: 0, count: 28)
       nowPlaying()
     }
   }
@@ -471,6 +504,7 @@ struct RouteInfo: Equatable {
     }
     node.pause()
     playing = false
+    spectrum = Array(repeating: 0, count: 28)
     if let song { onProgress?(song, position, duration) }
     flushListen()
     nowPlaying()
@@ -702,5 +736,86 @@ actor SoftwareBench {
       frames: rendered, sampleRate: rate, seconds: ProcessInfo.processInfo.systemUptime - start,
       peak: peak, rms: Float(sqrt(sum / Double(rendered * 2))), nonFinite: nonFinite,
       clipped: clipped, profile: apo.isEmpty ? "31 段 EQ" : "图形 EQ + 参数校正")
+  }
+}
+
+/// 实时音频频谱分析（AVAudioEngine 主混音节点 tap → vDSP FFT → 对数 28 段归一化能量）。
+/// 全部数学运算在音频回调线程完成，按 ~30fps 节流后才把 28 个 Float 送回主线程。
+private final class SpectrumAnalyzer: @unchecked Sendable {
+  private let n = 1024
+  private let log2n: vDSP_Length = 10
+  private let bands: Int
+  private let setup: FFTSetup?
+  private let window: [Float]
+  private var smoothed: [Float]
+  private var lastEmit: CFAbsoluteTime = 0
+
+  init(bands: Int) {
+    self.bands = bands
+    self.setup = vDSP_create_fftsetup(log2n, FFTRadix(kFFTRadix2))
+    var w = [Float](repeating: 0, count: 1024)
+    vDSP_hann_window(&w, vDSP_Length(1024), Int32(vDSP_HANN_NORM))
+    self.window = w
+    self.smoothed = [Float](repeating: 0, count: bands)
+  }
+
+  deinit {
+    if let setup { vDSP_destroy_fftsetup(setup) }
+  }
+
+  func process(_ buffer: AVAudioPCMBuffer) -> [Float]? {
+    let now = CFAbsoluteTimeGetCurrent()
+    guard now - lastEmit >= 1.0 / 32.0 else { return nil }
+    guard let setup, let ch0 = buffer.floatChannelData?[0] else { return nil }
+    let count = min(Int(buffer.frameLength), n)
+    guard count >= 256 else { return nil }
+    lastEmit = now
+
+    var samples = [Float](repeating: 0, count: n)
+    let channels = Int(buffer.format.channelCount)
+    if channels >= 2, let ch1 = buffer.floatChannelData?[1] {
+      for i in 0..<count { samples[i] = 0.5 * (ch0[i] + ch1[i]) * window[i] }
+    } else {
+      for i in 0..<count { samples[i] = ch0[i] * window[i] }
+    }
+
+    let half = n / 2
+    var real = [Float](repeating: 0, count: half)
+    var imag = [Float](repeating: 0, count: half)
+    var magnitudes = [Float](repeating: 0, count: half)
+    real.withUnsafeMutableBufferPointer { rPtr in
+      imag.withUnsafeMutableBufferPointer { iPtr in
+        var split = DSPSplitComplex(realp: rPtr.baseAddress!, imagp: iPtr.baseAddress!)
+        samples.withUnsafeBufferPointer { sPtr in
+          sPtr.baseAddress!.withMemoryRebound(to: DSPComplex.self, capacity: half) { cPtr in
+            vDSP_ctoz(cPtr, 2, &split, 1, vDSP_Length(half))
+          }
+        }
+        vDSP_fft_zrip(setup, &split, 1, log2n, FFTDirection(FFT_FORWARD))
+        vDSP_zvmags(&split, 1, &magnitudes, 1, vDSP_Length(half))
+      }
+    }
+
+    let sr = max(8000.0, buffer.format.sampleRate)
+    let minFreq = 36.0
+    let maxFreq = min(14000.0, sr * 0.45)
+    let ratio = maxFreq / minFreq
+    let binHz = sr / Double(n)
+    var out = [Float](repeating: 0, count: bands)
+    for b in 0..<bands {
+      let f0 = minFreq * pow(ratio, Double(b) / Double(bands))
+      let f1 = minFreq * pow(ratio, Double(b + 1) / Double(bands))
+      let i0 = max(1, min(half - 1, Int(floor(f0 / binHz))))
+      let i1 = max(i0 + 1, min(half, Int(ceil(f1 / binHz))))
+      var peak: Float = 0
+      for i in i0..<i1 { if magnitudes[i] > peak { peak = magnitudes[i] } }
+      let db = 10.0 * log10f(max(peak / Float(n * n), 1e-9))
+      let norm = max(0, min(1, (db + 62.0) / 52.0))
+      let prev = smoothed[b]
+      let next = norm > prev ? prev + (norm - prev) * 0.55 : prev + (norm - prev) * 0.24
+      smoothed[b] = next
+      out[b] = next
+    }
+    return out
   }
 }

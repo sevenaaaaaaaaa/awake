@@ -1,10 +1,11 @@
 <script setup lang="ts">
 /**
- * 主题「声波地平线」：全宽三层声波山峦（实时频谱驱动），封面化作沉入海面的圆日，
- * 节拍在地平线闪光。氛围最强、信息密度最低的控制主题。
+ * 沉浸舞台「声波」视图：真实封面主色 + 三层平滑频谱波浪 + 居中克制排版。
  */
-import { onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import Artwork from "./Artwork.vue";
+import { artUrl } from "./bridge";
+import { extractArtworkTint, fallbackTint } from "./artworkColor";
 import type { EarPick, Track } from "./types";
 
 const props = defineProps<{
@@ -17,394 +18,275 @@ const props = defineProps<{
   source: string;
   headphone: string;
 }>();
+
 const emit = defineEmits<{
   say: [text: string];
   pick: [pick: EarPick];
 }>();
 
-const wave = ref<HTMLCanvasElement | null>(null);
-const stars = ref<HTMLCanvasElement | null>(null);
-const sun = ref<HTMLDivElement | null>(null);
-const horizonFl = ref<HTMLDivElement | null>(null);
-
 const CHIPS: Array<{ label: string; phrase: string }> = [
   { label: "更亮", phrase: "更亮一点" },
   { label: "人声靠前", phrase: "人声更靠前" },
   { label: "低频收紧", phrase: "低频收紧" },
-  { label: "太吵了", phrase: "太吵了" },
+  { label: "柔和一点", phrase: "柔和一点" },
 ];
 
-const spec = (t: number) =>
-  Array.from({ length: 96 }, (_, i) => {
-    const beat = Math.pow(Math.max(0, Math.sin(t * 2 * Math.PI * 0.95)), 3);
-    const low = Math.exp(-Math.pow(i - 14, 2) / 50) * beat * 1.2;
-    const mid = Math.exp(-Math.pow(i - 40, 2) / 130) * (0.3 + 0.3 * Math.sin(t * 0.8 + i * 0.15));
-    const hi = Math.exp(-Math.pow(i - 72, 2) / 210) * (0.18 + 0.2 * Math.sin(t * 1.5 + i * 0.3));
-    return Math.min(1, low + mid + hi + 0.05);
-  });
-/** 真实频谱：播放管线的 32 段 dB 对数映射到 96 个波形位（无数据时退回合成）。 */
-const levels96 = () =>
-  Array.from({ length: 96 }, (_, i) => {
-    const f = 20 * Math.pow(1000, i / 95);
-    const idx = Math.max(0, Math.min(31, Math.round((Math.log(f / 20) / Math.log(1000)) * 31)));
-    const db = props.levels[idx] ?? -90;
-    return Math.max(0.05, Math.min(1, (db + 55) / 55));
-  });
-const layers = [3, 2, 1].map((p) => ({ p, cur: new Array(96).fill(0) }));
-const S = Array.from({ length: 70 }, () => ({
-  x: Math.random(),
-  y: Math.random() * 0.5,
-  s: 0.5 + Math.random() * 1.6,
-  o: 0.1 + Math.random() * 0.5,
-  tw: Math.random() * 6,
+const wave = ref<HTMLCanvasElement | null>(null);
+const tint = ref(fallbackTint(false));
+const layers = [
+  { alpha: 0.28, scale: 1.0, offset: 0, cur: new Array(64).fill(0) },
+  { alpha: 0.17, scale: 0.72, offset: 1.4, cur: new Array(64).fill(0) },
+  { alpha: 0.09, scale: 0.45, offset: 2.9, cur: new Array(64).fill(0) },
+];
+
+function isLight() {
+  return document.documentElement.classList.contains("light");
+}
+
+async function refreshTint() {
+  const src = props.now?.artwork_path ? artUrl(props.now.artwork_path) : null;
+  tint.value = await extractArtworkTint(src, isLight());
+}
+
+watch(() => props.now?.artwork_path, () => {
+  void refreshTint();
+});
+
+const stageStyle = computed(() => ({
+  "--stage-tint": tint.value,
 }));
-const lerp = (a: number, b: number, u: number) => a + (b - a) * u;
-const horizonY = () => innerHeight * 0.62;
 
 function fit(c: HTMLCanvasElement) {
   c.width = innerWidth * devicePixelRatio;
   c.height = innerHeight * devicePixelRatio;
   c.getContext("2d")!.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
 }
+
 let raf = 0;
-let onResize = () => {
-  fit(wave.value!);
-  fit(stars.value!);
+const onResize = () => {
+  if (wave.value) fit(wave.value);
 };
+
+function levels64(): number[] {
+  return Array.from({ length: 64 }, (_, i) => {
+    if (!props.playing) return 0;
+    const idx = Math.min(31, Math.floor((i / 64) * 32));
+    const db = props.levels[idx] ?? -90;
+    return Math.max(0, Math.min(1, (db + 58) / 52));
+  });
+}
+
+function drawWave(now: number) {
+  const c = wave.value;
+  if (!c) return;
+  const ctx = c.getContext("2d");
+  if (!ctx) return;
+  const t = now / 1000;
+  const w = innerWidth;
+  const h = innerHeight;
+  const baseY = h * 0.68;
+
+  ctx.clearRect(0, 0, w, h);
+  const target = levels64();
+  const rgb = tint.value;
+
+  for (const L of layers) {
+    for (let i = 0; i < 64; i++) {
+      const ripple = props.playing ? 0.02 * Math.sin(t * 1.4 + i * 0.25 + L.offset) : 0;
+      const v = Math.max(0, target[i] * L.scale + ripple);
+      L.cur[i] += (v - L.cur[i]) * 0.16;
+    }
+
+    ctx.beginPath();
+    ctx.moveTo(0, h);
+    ctx.lineTo(0, baseY);
+    for (let i = 0; i < 64; i++) {
+      const x = (i / 63) * w;
+      const y = baseY - L.cur[i] * Math.min(180, h * 0.24);
+      if (i === 0) {
+        ctx.lineTo(x, y);
+      } else {
+        const px = ((i - 1) / 63) * w;
+        const py = baseY - L.cur[i - 1] * Math.min(180, h * 0.24);
+        ctx.quadraticCurveTo(px, py, (px + x) / 2, (py + y) / 2);
+      }
+    }
+    ctx.lineTo(w, baseY);
+    ctx.lineTo(w, h);
+    ctx.closePath();
+
+    const grad = ctx.createLinearGradient(0, baseY - 180, 0, h);
+    grad.addColorStop(0, `rgba(${rgb}, ${L.alpha})`);
+    grad.addColorStop(0.65, `rgba(${rgb}, ${(L.alpha * 0.35).toFixed(3)})`);
+    grad.addColorStop(1, `rgba(${rgb}, 0)`);
+    ctx.fillStyle = grad;
+    ctx.fill();
+  }
+
+  // 极细基线
+  ctx.beginPath();
+  ctx.moveTo(0, baseY);
+  ctx.lineTo(w, baseY);
+  ctx.strokeStyle = `rgba(${rgb}, 0.24)`;
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  raf = requestAnimationFrame(drawWave);
+}
+
 onMounted(() => {
-  fit(wave.value!);
-  fit(stars.value!);
+  void refreshTint();
+  if (wave.value) fit(wave.value);
   window.addEventListener("resize", onResize);
-  raf = requestAnimationFrame(frame);
+  raf = requestAnimationFrame(drawWave);
 });
+
 onBeforeUnmount(() => {
   if (raf) cancelAnimationFrame(raf);
   window.removeEventListener("resize", onResize);
 });
-
-function drawStars(now: number) {
-  const sc = stars.value!.getContext("2d")!;
-  sc.clearRect(0, 0, innerWidth, innerHeight);
-  const light = document.documentElement.classList.contains("light");
-  for (const s of S) {
-    const tw = 0.6 + 0.4 * Math.sin(now * 0.001 * s.tw + s.x * 20);
-    sc.fillStyle = light
-      ? `rgba(61,75,196,${(s.o * tw * 0.5).toFixed(3)})`
-      : `rgba(210,220,255,${(s.o * tw).toFixed(3)})`;
-    sc.beginPath();
-    sc.arc(s.x * innerWidth, s.y * horizonY(), s.s, 0, Math.PI * 2);
-    sc.fill();
-  }
-}
-function drawWave(now: number) {
-  const t = now / 1000;
-  const wc = wave.value!.getContext("2d")!;
-  wc.clearRect(0, 0, innerWidth, innerHeight);
-  const light = document.documentElement.classList.contains("light");
-  const hy = horizonY();
-  const beat = Math.pow(Math.max(0, Math.sin(t * 2 * Math.PI * 0.95)), 4);
-  sun.value!.style.transform = `scale(${(1 + beat * 0.02).toFixed(4)})`;
-  if (horizonFl.value) horizonFl.value.style.opacity = String(0.7 + beat * 0.3);
-  for (const L of layers) {
-    // 真实频谱优先；无数据（预览且非 e2e）才退回合成。每层加一点错相呼吸，不至于死板。
-    const real = props.levels.some((v) => v > -89);
-    const base = real ? levels96() : spec(t + L.p * 1.7);
-    const target = base.map(
-      (v, i) => Math.min(1, v * (0.88 + 0.12 * Math.sin(t * 1.1 + i * 0.2 + L.p)) + 0.03 * L.p),
-    );
-    for (let i = 0; i < 96; i++) L.cur[i] = lerp(L.cur[i], target[i], 0.18);
-    const amp = (light ? 130 : 170) * (L.p === 1 ? 1 : L.p === 2 ? 0.72 : 0.45);
-    wc.beginPath();
-    wc.moveTo(0, hy);
-    for (let i = 0; i < 96; i++) {
-      const x = (i / 95) * innerWidth;
-      const y = hy + L.cur[i] * amp + Math.sin(t * 0.9 + i * 0.12 + L.p) * 4;
-      wc.lineTo(x, y);
-    }
-    wc.lineTo(innerWidth, hy);
-    const alpha = light ? [0.34, 0.22, 0.13][L.p - 1] : [0.4, 0.28, 0.16][L.p - 1];
-    const g = wc.createLinearGradient(0, hy, 0, hy + amp);
-    g.addColorStop(0, light ? `rgba(61,75,196,${alpha + 0.15})` : `rgba(159,180,255,${alpha + 0.12})`);
-    g.addColorStop(1, light ? "rgba(61,75,196,0)" : "rgba(90,110,220,0)");
-    wc.fillStyle = g;
-    wc.fill();
-    wc.strokeStyle = light
-      ? `rgba(61,75,196,${alpha + 0.25})`
-      : `rgba(159,180,255,${alpha + 0.2})`;
-    wc.lineWidth = 1.2;
-    wc.stroke();
-  }
-}
-function frame(now: number) {
-  drawStars(now);
-  drawWave(now);
-  raf = requestAnimationFrame(frame);
-}
 </script>
 
 <template>
-  <canvas ref="wave" class="fx"></canvas>
-  <canvas ref="stars" class="fx"></canvas>
-  <div ref="horizonFl" class="horizon"></div>
-  <div class="sunwrap">
-    <div ref="sun" class="sun">
-      <Artwork
-        v-if="now?.artwork_path"
-        :path="now.artwork_path"
-        :seed="now.title"
-        large
-        class="sun-art"
-      />
-      <div class="cap">SIDE A · 33 RPM</div>
-    </div>
-  </div>
+  <div class="horizon-stage" :style="stageStyle">
+    <canvas ref="wave" class="wave-canvas" aria-hidden="true" />
 
-  <div class="copy">
-    <div class="eyebrow">{{ busy ? "搭子在调…" : "NOW PLAYING · 已为这首歌适配" }}</div>
-    <h1>
-      {{ now?.title || "海面平静。" }}
-      <template v-if="now"><br><span class="serif">让它替你呼吸。</span></template>
-    </h1>
-    <div class="byline" v-if="now">
-      <b>{{ now.artist }}</b> · 《{{ now.album }}》{{ now.year ? " · " + now.year : "" }}
-    </div>
-    <div class="basis" v-if="now">{{ summary || "平直曲线：这首歌没有做任何适配。" }}</div>
-    <div class="basis dim" v-else>点下方「随便放一首」，或从上方「曲库」挑一张专辑。</div>
-    <div class="chips" v-if="now">
-      <button v-for="c in CHIPS" :key="c.label" class="chip" @click="emit('say', c.phrase)">
-        {{ c.label }}
-      </button>
-    </div>
-  </div>
+    <div class="center-stack">
+      <div class="disc-badge">
+        <Artwork
+          v-if="now?.artwork_path"
+          :path="now.artwork_path"
+          :seed="now.title"
+          large
+          class="disc-art"
+        />
+        <div v-else class="disc-fallback" />
+      </div>
 
-  <div class="brand"><span class="dot"></span> <b>AWAKE</b> <span class="theme-name">声波地平线</span></div>
-  <div class="dev">
-    {{ headphone || "未识别耳机" }} ·
-    <span style="color: var(--accent)">{{ source === "song" ? "这首歌有记忆" : "链路曲线" }}</span>
-  </div>
-  <div class="legend">轻点 播放/暂停　　B 听原样<br>⌘K 找一首　　L 传统界面</div>
-  <div class="queue">
-    <button v-for="p in picks" :key="p.id" class="q" @click="emit('pick', p)">
-      <b>{{ p.title }}</b> {{ p.sub }} <i>{{ p.why }}</i>
-    </button>
+      <h1 class="h-title">{{ now?.title || "挑一首歌开始" }}</h1>
+      <p v-if="now" class="h-sub">
+        {{ now.artist }}<template v-if="now.album"> · {{ now.album }}</template>
+      </p>
+      <p class="h-note">
+        {{ now ? (summary || "平直曲线：原声直出。") : "点下方「随便放一首」，或返回曲库。" }}
+      </p>
+
+      <div v-if="now" class="h-chips">
+        <button
+          v-for="c in CHIPS"
+          :key="c.label"
+          class="h-chip"
+          :disabled="busy"
+          @click="emit('say', c.phrase)"
+        >
+          {{ c.label }}
+        </button>
+      </div>
+    </div>
   </div>
 </template>
 
 <style scoped>
-.fx {
+.horizon-stage {
   position: fixed;
   inset: 0;
+  background: var(--bg);
+  color: var(--text);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 72px 28px 110px;
 }
-.horizon {
+
+.wave-canvas {
   position: fixed;
-  left: 0;
-  right: 0;
-  top: 62%;
-  height: 2px;
-  background: linear-gradient(
-    90deg,
-    transparent,
-    color-mix(in srgb, var(--accent) 55%, transparent),
-    transparent
-  );
-  box-shadow: 0 0 24px color-mix(in srgb, var(--accent) 45%, transparent);
+  inset: 0;
+  pointer-events: none;
+}
+
+.center-stack {
+  position: relative;
   z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  max-width: 680px;
+  gap: 12px;
+  margin-bottom: 6vh;
 }
-.sunwrap {
-  position: fixed;
-  /* 偏右下沉：58% 让开左侧文案区（1280 宽以下 copy 与日面不再交叠） */
-  left: 58%;
-  top: 62%;
-  width: 0;
-  height: 0;
-  z-index: 3;
-}
-.sun {
-  position: absolute;
-  width: min(30vh, 300px);
-  height: min(30vh, 300px);
-  margin: calc(min(30vh, 300px) / -2) 0 0 calc(min(30vh, 300px) / -2);
+
+.disc-badge {
+  width: 120px;
+  height: 120px;
   border-radius: 50%;
   overflow: hidden;
-  background: linear-gradient(160deg, #31436f 5%, #7a5aa8 50%, #d08a6e 100%);
-  box-shadow:
-    0 0 90px color-mix(in srgb, var(--accent2, #ffd28f) 35%, transparent),
-    inset 0 0 60px rgba(0, 0, 0, 0.35),
-    0 20px 60px rgba(0, 0, 0, 0.4);
-  transition: transform 90ms ease-out;
-  will-change: transform;
+  border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.32);
+  margin-bottom: 8px;
 }
-.sun :deep(.artwork) {
-  position: absolute;
-  inset: 0;
+
+.disc-badge :deep(.artwork) {
+  width: 100%;
+  height: 100%;
   border-radius: 50%;
 }
-.sun :deep(.artwork img) {
+
+.disc-badge :deep(.artwork img) {
   width: 100%;
   height: 100%;
   object-fit: cover;
 }
-.sun .cap {
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 54%;
-  text-align: center;
-  font-size: 12px;
-  letter-spacing: 4px;
-  color: rgba(255, 255, 255, 0.85);
-  font-family: var(--mono);
-  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.4);
+
+.disc-fallback {
+  width: 100%;
+  height: 100%;
+  background: radial-gradient(circle at 35% 30%, var(--raised), var(--surface));
 }
-.copy {
-  position: fixed;
-  left: 7vw;
-  top: 9vh;
-  max-width: min(620px, 44vw);
-  z-index: 4;
-}
-.eyebrow {
-  font-family: var(--mono);
-  font-size: 11px;
-  letter-spacing: 3px;
-  color: var(--accent);
-  margin-bottom: 16px;
-}
-h1 {
+
+.h-title {
   margin: 0;
-  font-size: 72px;
-  line-height: 1.06;
-  font-weight: 690;
-  letter-spacing: -2px;
-}
-h1 .serif {
-  font-family: var(--serif);
-  font-weight: 560;
-}
-.byline {
-  margin-top: 18px;
-  font-size: 16px;
-  color: var(--muted);
-}
-.byline b {
-  color: var(--text);
+  font-size: clamp(28px, 4vw, 48px);
   font-weight: 600;
+  letter-spacing: -0.025em;
+  line-height: 1.15;
 }
-.basis {
-  margin-top: 26px;
+
+.h-sub {
+  margin: 0;
   font-size: 15px;
-  line-height: 1.85;
   color: var(--muted);
-  max-width: 46ch;
 }
-.basis.dim {
-  color: var(--dim);
+
+.h-note {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+  opacity: 0.85;
 }
-.chips {
-  margin-top: 30px;
+
+.h-chips {
   display: flex;
-  gap: 10px;
   flex-wrap: wrap;
-}
-.chip {
-  height: 38px;
-  padding: 0 19px;
-  border-radius: 999px;
-  border: 1px solid var(--line);
-  font-size: 13.5px;
-  display: inline-flex;
-  align-items: center;
-  transition: all 180ms;
-  backdrop-filter: blur(10px);
-}
-.chip:hover {
-  border-color: var(--accent);
-  color: var(--accent);
-  transform: translateY(-1px);
-}
-.brand {
-  position: fixed;
-  left: 40px;
-  top: 30px;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  font-family: var(--mono);
-  font-size: 11px;
-  letter-spacing: 3px;
-  color: var(--dim);
-  z-index: 5;
-}
-.brand b {
-  color: var(--text);
-  font-weight: 600;
-}
-/* 全局 .brand > span 是传统界面侧栏的 33px 大标题，会漏进来把行撑高、压到下方 copy */
-.brand .theme-name {
-  font-size: 11px;
-  font-weight: 500;
-  letter-spacing: 3px;
-  color: var(--dim);
-}
-.brand .dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--accent);
-  box-shadow: 0 0 12px var(--accent);
-}
-.dev {
-  position: fixed;
-  right: 40px;
-  top: 30px;
-  font-size: 12px;
-  color: var(--muted);
-  z-index: 5;
-}
-.legend {
-  position: fixed;
-  left: 40px;
-  bottom: 108px;
-  font-family: var(--mono);
-  font-size: 10px;
-  color: var(--dim);
-  letter-spacing: 0.5px;
-  line-height: 1.9;
-  z-index: 5;
-}
-.queue {
-  position: fixed;
-  right: 40px;
-  bottom: 108px;
-  display: flex;
-  flex-direction: column;
+  justify-content: center;
   gap: 8px;
-  align-items: flex-end;
-  z-index: 5;
+  margin-top: 8px;
 }
-.q {
-  font-size: 12px;
-  color: var(--muted);
-  padding: 7px 14px;
+
+.h-chip {
+  height: 32px;
+  padding: 0 14px;
   border-radius: 999px;
   border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--surface) 72%, transparent);
   backdrop-filter: blur(10px);
-  transition: all 180ms;
-  cursor: pointer;
-}
-.q:hover {
   color: var(--text);
+  font-size: 12.5px;
+  transition: border-color 160ms;
+}
+
+.h-chip:hover:not(:disabled) {
   border-color: var(--accent);
-}
-.q b {
-  color: var(--text);
-  font-weight: 600;
-}
-.q i {
-  font-style: normal;
-  color: var(--accent);
-  margin-left: 8px;
-  font-family: var(--mono);
-  font-size: 10.5px;
 }
 </style>

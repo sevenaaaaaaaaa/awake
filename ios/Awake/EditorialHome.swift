@@ -156,20 +156,16 @@ struct EditorialHome: View {
   // MARK: - 播放
 
   /// 专题卡点一下就直接开播，不再多一层详情页。
-  /// 只放已经在本机的那些：把 8 首逐个下载会让点击之后半分钟没声音，
-  /// 所以播几首说几首，不假装整组都在。
+  /// 本地已有曲目直接进队列；如果整组都是在线源且尚未缓冲，先拉起首曲在线播放。
   @MainActor private func playCollection(_ songs: [Song], title: String) async {
-    guard !songs.isEmpty else { return }
+    guard let first = songs.first else { return }
     let local = songs.compactMap { song -> (Song, URL)? in
       guard let url = store.localURL(song) else { return nil }
       return (song, url)
     }
-    guard !local.isEmpty else {
-      store.message = "「\(title)」里的歌还没到本机：先在曲库里逐首播一次，或到设置里刷新来源。"
+    if local.isEmpty {
+      await playSong(first, store: store, player: player)
       return
-    }
-    if local.count < songs.count {
-      store.message = "「\(title)」\(songs.count) 首里有 \(local.count) 首在本机，先放这些。"
     }
     player.play(local, at: 0)
   }

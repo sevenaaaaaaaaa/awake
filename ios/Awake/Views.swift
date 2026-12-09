@@ -20,8 +20,6 @@ struct RootView: View {
       return 0
     #endif
   }
-  /// 横滑翻页的豁免区：横向控件自己处理横滑。
-  @State private var swipeExempt: [CGRect] = []
   /// 验收/截图通道：AWAKE_E2E_OPEN=addmusic 启动后直接打开「添加音乐」。
   /// Xcode 27 的模拟器测试 runner 在这台机器起不来（见 Diagnostics 里的说明），
   /// 「添加页看得见已连接来源」只能靠这条通道截给机器看。
@@ -52,21 +50,6 @@ struct RootView: View {
     }
     // mini player 用 iOS 26 的 tabViewBottomAccessory：它由系统排在 tab 托盘之上，
     // 不再是「压在托盘上的浮层」。safeAreaInset 那条路会让两者互相遮盖。
-    // 横滑换 tab：只认「明显横向、起手不在屏幕边缘、也不在横向控件里」的手势。
-    // 向左 = 下一个，向右 = 上一个，到头不循环；在滑杆 / chip / 曲线上横滑仍然是操作控件。
-    .simultaneousGesture(
-      DragGesture(minimumDistance: 30, coordinateSpace: .global)
-        .onEnded { value in
-          guard
-            let next = TabPaging.nextTab(
-              current: tab, count: 4, translation: value.translation,
-              start: value.startLocation, width: UIScreen.main.bounds.width,
-              exempt: swipeExempt)
-          else { return }
-          withAnimation(.easeOut(duration: DS.Motion.standard)) { tab = next }
-        }
-    )
-    .onPreferenceChange(TabSwipeExemptKey.self) { swipeExempt = $0 }
     .sensoryFeedback(.selection, trigger: tab)
     .modifier(MiniPlayerAccessory())
     .tint(Color(hex: store.state.skin.colors.accent))
@@ -334,10 +317,22 @@ struct NowPlayingView: View {
   @State private var handingOff = false
   @State private var receiving = false
   @State private var showEnhancement = false
+  private enum PlayerPage: String, CaseIterable {
+    case stage = "封面"
+    case lyrics = "歌词"
+    case sound = "声音"
+  }
+
   @State private var gains = Array(repeating: Float(0), count: 31)
   @State private var tuningOpen = false
-  @State private var showInstruments = false
+  @State private var page: PlayerPage = .stage
   @Environment(\.verticalSizeClass) private var verticalSize
+
+  /// 始终从 store 取最新曲目快照，保证收藏/按需补齐歌词封面后立即刷新。
+  private var liveSong: Song? {
+    guard let playing = player.song else { return nil }
+    return store.state.songs.first(where: { $0.id == playing.id }) ?? playing
+  }
   var body: some View {
     if swiping {
       SwipePlayerView(onClose: { swiping = false })
@@ -478,47 +473,45 @@ struct NowPlayingView: View {
 
   private var nowPlaying: some View {
     ZStack(alignment: .top) {
-      PlaybackAmbience(artwork: player.song?.artwork, playing: player.playing)
-      ScrollView(showsIndicators: false) {
-        VStack(spacing: 0) {
-          if let song = player.song {
-            heroBlock(song)
-            // 播放可视化条（0.9.56）：封面正下方。iOS 的 AVPlayer 拿不到 PCM，
-            // 这是随播放起伏的动效条，如实表达「正在响」。
-            PlaybackBars(playing: player.playing)
-              .padding(.top, 14)
-            LyricsStage(
-              song: song, position: player.position, onSeek: { player.seek($0) },
-              onEdit: { editingInfo = true }
-            )
-            .padding(.top, 12)
+      PlaybackAmbience(artwork: liveSong?.artwork ?? player.song?.artwork, playing: player.playing)
+      VStack(spacing: 0) {
+        playerHeader
+        if let song = liveSong {
+          Group {
+            switch page {
+            case .stage:
+              stageContent(song)
+            case .lyrics:
+              LyricsStage(
+                song: song, position: player.position, onSeek: { player.seek($0) },
+                onEdit: { editingInfo = true }
+              )
+              .padding(.horizontal, 24)
+              .padding(.top, 4)
+            case .sound:
+              soundContent(song)
+            }
+          }
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+          VStack(spacing: 6) {
             PlayerProgressBar(
               position: player.position, duration: player.duration,
               onSeek: { player.seek($0) }
             )
-            .padding(.top, 10)
             PlayerTransportDeck(
               playing: player.playing, onPrevious: { player.previous() },
               onToggle: { player.toggle() }, onNext: { player.next() }
             )
-            .padding(.top, 6)
             tools(song)
-              .padding(.top, 2)
-            instrumentsBlock(song)
-              .padding(.top, 26)
-            siblingsSection(song)
-            if let reviews = song.mediaInfo?.reviews, !reviews.isEmpty {
-              instrumentSection("听众乐评") { reviewsBody(reviews) }
-                .padding(.top, 28)
-            }
           }
+          .padding(.horizontal, 24)
+          .padding(.top, 8)
+          .padding(.bottom, 14)
+        } else {
+          Spacer()
         }
-        .padding(.horizontal, 24)
-        .padding(.top, 6)
-        .padding(.bottom, 48)
-        .frame(maxWidth: .infinity)
       }
-      .safeAreaInset(edge: .top, spacing: 0) { playerHeader }
     }
     .presentationBackground(Color(hex: store.state.skin.colors.bg))
     // cover 不继承 TabView 上的 tint：不补这一行，播放/上一首/下一首会退回系统的蓝，
@@ -526,13 +519,21 @@ struct NowPlayingView: View {
     .tint(Color(hex: store.state.skin.colors.accent))
     .onAppear {
       syncGains()
+      if let id = player.song?.id {
+        Task { _ = await store.backfillMetadataIfNeeded(for: id) }
+      }
       #if DEBUG
         // 截图用：直接打开调音面板，验证模式选择。
         if ProcessInfo.processInfo.environment["AWAKE_E2E_TUNING"] == "1" { tuningOpen = true }
       #endif
     }
+    .onChange(of: player.song?.id) { _, id in
+      if let id {
+        Task { _ = await store.backfillMetadataIfNeeded(for: id) }
+      }
+    }
     .onChange(of: player.route.uid) { _, _ in syncGains() }
-    .sheet(isPresented: $editingInfo) { if let song = player.song { MediaInfoView(song: song) } }
+    .sheet(isPresented: $editingInfo) { if let song = liveSong { MediaInfoView(song: song) } }
     .sheet(isPresented: $handingOff) { HandoffSheet() }
     .sheet(isPresented: $receiving) {
       HandoffReceiveView()
@@ -542,106 +543,88 @@ struct NowPlayingView: View {
     .overlay(alignment: .top) { EffectActivationOverlay(priority: 1) }
   }
 
-  /// 首屏：封面 + 曲名。曲名用语义字号建立层级，不再和设置项一个大小。
-  private func heroBlock(_ song: Song) -> some View {
-    VStack(spacing: 18) {
-      HeroArtwork(song: song, size: heroSize, playing: player.playing)
-      VStack(spacing: 5) {
-        Text(song.title)
-          .font(.title2.weight(.semibold))
-          .foregroundStyle(Color(hex: store.state.skin.colors.text))
-          .multilineTextAlignment(.center)
-          .lineLimit(2)
-          .accessibilityAddTraits(.isHeader)
-        Text(song.artist)
-          .font(.subheadline)
+  /// 封面主屏：一屏内完整呈现封面 + 实时频谱 + 曲名 + 单行歌词预览，播控绝不被顶出屏幕。
+  private func stageContent(_ song: Song) -> some View {
+    GeometryReader { geo in
+      let artSize = min(max(180, min(geo.size.width - 72, geo.size.height - 170)), 296)
+      VStack(spacing: 0) {
+        Spacer(minLength: 4)
+        HeroArtwork(song: song, size: artSize, playing: player.playing)
+        PlaybackBars(
+          playing: player.playing, spectrum: player.spectrum, isLive: player.hasLiveSpectrum
+        )
+        .padding(.top, 14)
+        .padding(.horizontal, 12)
+        VStack(spacing: 4) {
+          Text(song.title)
+            .font(.title3.weight(.semibold))
+            .foregroundStyle(Color(hex: store.state.skin.colors.text))
+            .multilineTextAlignment(.center)
+            .lineLimit(2)
+            .accessibilityAddTraits(.isHeader)
+          Text(
+            [song.artist, song.album].filter { !$0.isEmpty }.joined(separator: " · ")
+          )
+          .font(.footnote)
           .foregroundStyle(Color(hex: store.state.skin.colors.muted))
           .lineLimit(1)
-        if !song.album.isEmpty {
-          Text(song.album)
-            .font(.caption)
-            .foregroundStyle(Color(hex: store.state.skin.colors.muted).opacity(0.7))
-            .lineLimit(1)
         }
+        .padding(.top, 12)
+        .frame(maxWidth: .infinity)
+        LyricPreviewLine(song: song, position: player.position) {
+          withAnimation(.easeInOut(duration: DS.Motion.quick)) { page = .lyrics }
+        }
+        .padding(.top, 6)
+        Spacer(minLength: 4)
       }
-      .frame(maxWidth: .infinity)
+      .padding(.horizontal, 24)
+      .frame(width: geo.size.width, height: geo.size.height)
     }
-    .padding(.top, 8)
   }
 
-  private var heroSize: CGFloat {
-    let width = UIScreen.main.bounds.width
-    return min(max(196, width - 148), 260)
-  }
-
-  /// 仪器区默认收起：播放页先回答「在听什么」，再回答「为什么这样响」。
-  private func instrumentsBlock(_ song: Song) -> some View {
-    VStack(spacing: 0) {
-      Button {
-        withAnimation(.easeInOut(duration: 0.22)) { showInstruments.toggle() }
-      } label: {
-        HStack(spacing: 10) {
-          Text("声音与仪器")
+  /// 声音与仪器页：独立滚动面板，承载 EQ 曲线、一句话调音、同专辑与乐评。
+  private func soundContent(_ song: Song) -> some View {
+    ScrollView(showsIndicators: false) {
+      VStack(alignment: .leading, spacing: 20) {
+        soundSummaryCard
+        Button {
+          tuningOpen = true
+        } label: {
+          Label("说一句话调音", systemImage: "spark")
             .font(.footnote.weight(.medium))
-            .foregroundStyle(Color(hex: store.state.skin.colors.muted))
-          Spacer(minLength: 8)
-          Text(enhancementLine)
-            .font(.caption2.monospaced())
-            .foregroundStyle(Color(hex: store.state.skin.colors.muted).opacity(0.72))
-            .lineLimit(1)
-          Image(systemName: "chevron.down")
-            .font(.caption2.weight(.semibold))
-            .foregroundStyle(Color(hex: store.state.skin.colors.muted).opacity(0.72))
-            .rotationEffect(.degrees(showInstruments ? 180 : 0))
+            .foregroundStyle(Color(hex: store.state.skin.colors.text))
+            .padding(.horizontal, 14)
+            .padding(.vertical, 9)
+            .background(Capsule().fill(Color(hex: store.state.skin.colors.surface)))
+            .overlay(
+              Capsule().stroke(Color(hex: store.state.skin.colors.border), lineWidth: 0.6))
         }
-        .frame(minHeight: 44)
-        .contentShape(Rectangle())
-      }
-      .buttonStyle(.plain)
-      .accessibilityIdentifier("toggleInstruments")
-      .accessibilityValue(showInstruments ? "已展开" : "已收起")
-
-      if showInstruments {
-        VStack(alignment: .leading, spacing: 20) {
-          soundSummaryCard
-          Button {
-            tuningOpen = true
-          } label: {
-            Label("说一句话调音", systemImage: "spark")
-              .font(.footnote.weight(.medium))
-              .foregroundStyle(Color(hex: store.state.skin.colors.text))
-              .padding(.horizontal, 14)
-              .padding(.vertical, 9)
-              .background(Capsule().fill(Color(hex: store.state.skin.colors.surface)))
-              .overlay(
-                Capsule().stroke(Color(hex: store.state.skin.colors.border), lineWidth: 0.6))
-          }
-          .buttonStyle(.plain)
-          .accessibilityIdentifier("openTuning")
-          ChainStrip(steps: chainSteps(song))
-          if activeChain != nil {
-            EQCurvePanel(gains: $gains, editable: true, onCommit: commitGains)
-            statusLine(song)
-          } else {
-            // 没有链路就不画一条空线：说明现状，并给出下一步。
-            chainEmptyBlock
-          }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("openTuning")
+        ChainStrip(steps: chainSteps(song))
+        if activeChain != nil {
+          EQCurvePanel(gains: $gains, editable: true, onCommit: commitGains)
+          statusLine(song)
+        } else {
+          chainEmptyBlock
         }
-        .padding(.top, 4)
-        .transition(.opacity.combined(with: .move(edge: .top)))
+        siblingsSection(song)
+        if let reviews = song.mediaInfo?.reviews, !reviews.isEmpty {
+          instrumentSection("听众乐评") { reviewsBody(reviews) }
+            .padding(.top, 8)
+        }
       }
+      .padding(.horizontal, 24)
+      .padding(.vertical, 12)
     }
   }
 
   // MARK: 顶部条
 
-  /// 自绘顶部条：一个下拉箭头和一行小标题。系统 toolbar 的「完成」胶囊和仪器面板不搭。
+  /// 自绘顶部条：左侧收起，中间「封面 / 歌词 / 声音」三态切换，右侧更多菜单。
   private var playerHeader: some View {
     HStack(spacing: 0) {
       Button {
-        // 状态是唯一真相：先写状态（cover 的 isPresented 绑的就是它），再调 dismiss 收动画。
-        // 只调 dismiss 的话，万一呈现宿主和这个环境不是一个（0.9.8 就是这样），按钮看起来
-        // 有反馈、页面却留在原地。
         store.playerSheetOpen = false
         dismiss()
       } label: {
@@ -653,23 +636,53 @@ struct NowPlayingView: View {
       }
       .accessibilityLabel("关闭正在播放")
       Spacer(minLength: 0)
-      Text("正在播放")
-        .font(.caption.weight(.medium))
-        .foregroundStyle(.secondary)
+      HStack(spacing: 2) {
+        ForEach(PlayerPage.allCases, id: \.self) { tab in
+          let active = page == tab
+          Button {
+            withAnimation(.easeInOut(duration: DS.Motion.quick)) { page = tab }
+          } label: {
+            Text(tab.rawValue)
+              .font(.caption.weight(active ? .semibold : .regular))
+              .foregroundStyle(
+                active
+                  ? Color(hex: store.state.skin.colors.text)
+                  : Color(hex: store.state.skin.colors.muted))
+              .padding(.horizontal, 12)
+              .padding(.vertical, 6)
+              .background(
+                Capsule().fill(
+                  active ? Color(hex: store.state.skin.colors.surface).opacity(0.9) : .clear))
+          }
+          .buttonStyle(.plain)
+        }
+      }
+      .padding(2)
+      .background(Capsule().fill(Color(hex: store.state.skin.colors.surface).opacity(0.35)))
       Spacer(minLength: 0)
-      Color.clear.frame(width: 44, height: 44)
+      Menu {
+        Button("说一句话调音", systemImage: "spark") { tuningOpen = true }
+        Button("刷音乐模式", systemImage: "shuffle") { swiping = true }
+          .accessibilityIdentifier("swipeModeEntry")
+        Divider()
+        Button("接力到电脑", systemImage: "airplayaudio") { handingOff = true }
+          .accessibilityIdentifier("handoffToMac")
+        Button("接收接力", systemImage: "iphone.and.arrow.forward") { receiving = true }
+          .accessibilityIdentifier("handoffFromMac")
+        Divider()
+        Button("整理封面、歌词与乐评", systemImage: "square.and.pencil") { editingInfo = true }
+          .accessibilityIdentifier("editPlayingMedia")
+      } label: {
+        Image(systemName: "ellipsis")
+          .font(.subheadline.weight(.medium))
+          .foregroundStyle(.secondary)
+          .frame(width: 44, height: 44)
+          .contentShape(Rectangle())
+      }
+      .accessibilityLabel("更多")
     }
     .padding(.horizontal, 8)
-    // 内容会从下面滚过去：磨砂底 + 向下渐隐，既兜住文字又不切成一块实色条。
-    .background {
-      // 深色底上系统材质会显出一块灰：这里用底色本身做遮罩，再向下渐隐。
-      LinearGradient(
-        stops: [
-          .init(color: Color(hex: store.state.skin.colors.bg).opacity(0.96), location: 0),
-          .init(color: Color(hex: store.state.skin.colors.bg).opacity(0.88), location: 0.7),
-          .init(color: Color(hex: store.state.skin.colors.bg).opacity(0), location: 1),
-        ], startPoint: .top, endPoint: .bottom)
-    }
+    .padding(.top, 2)
   }
 
   // MARK: 仪器区
@@ -806,7 +819,7 @@ struct NowPlayingView: View {
   }
 
   private func tools(_ song: Song) -> some View {
-    HStack(spacing: 8) {
+    HStack(spacing: 0) {
       Button {
         if let index = store.state.songs.firstIndex(where: { $0.id == song.id }) {
           store.state.songs[index].favorite.toggle()
@@ -818,34 +831,48 @@ struct NowPlayingView: View {
           .foregroundStyle(
             song.favorite ? Color(hex: store.state.skin.colors.accent) : .secondary)
           .frame(width: 44, height: 44)
+          .contentShape(Rectangle())
       }
       .accessibilityLabel(song.favorite ? "取消收藏" : "收藏")
-      Button {
-        swiping = true
-      } label: {
-        Image(systemName: "shuffle")
-          .font(.body.weight(.regular))
-          .foregroundStyle(.secondary)
-          .frame(width: 44, height: 44)
-      }
-      .accessibilityLabel("刷音乐")
-      .accessibilityIdentifier("swipeModeEntry")
+
       Spacer(minLength: 0)
-      Menu {
-        Button("接力到电脑", systemImage: "airplayaudio") { handingOff = true }
-          .accessibilityIdentifier("handoffToMac")
-        Button("接收接力", systemImage: "iphone.and.arrow.forward") { receiving = true }
-          .accessibilityIdentifier("handoffFromMac")
-        Divider()
-        Button("整理封面、歌词与乐评", systemImage: "square.and.pencil") { editingInfo = true }
-          .accessibilityIdentifier("editPlayingMedia")
+
+      Button {
+        withAnimation(.easeInOut(duration: DS.Motion.quick)) {
+          page = page == .lyrics ? .stage : .lyrics
+        }
       } label: {
-        Image(systemName: "ellipsis.circle")
+        Image(systemName: page == .lyrics ? "quote.bubble.fill" : "quote.bubble")
           .font(.body.weight(.regular))
-          .foregroundStyle(.secondary)
+          .foregroundStyle(
+            page == .lyrics ? Color(hex: store.state.skin.colors.accent) : .secondary)
           .frame(width: 44, height: 44)
+          .contentShape(Rectangle())
       }
-      .accessibilityLabel("更多")
+      .accessibilityLabel("歌词")
+
+      Spacer(minLength: 0)
+
+      Button {
+        withAnimation(.easeInOut(duration: DS.Motion.quick)) {
+          page = page == .sound ? .stage : .sound
+        }
+      } label: {
+        Image(systemName: page == .sound ? "slider.horizontal.3" : "dial.medium")
+          .font(.body.weight(.regular))
+          .foregroundStyle(
+            page == .sound ? Color(hex: store.state.skin.colors.accent) : .secondary)
+          .frame(width: 44, height: 44)
+          .contentShape(Rectangle())
+      }
+      .accessibilityIdentifier("toggleInstruments")
+      .accessibilityLabel("声音与仪器")
+
+      Spacer(minLength: 0)
+
+      RoutePicker()
+        .frame(width: 44, height: 44)
+        .accessibilityLabel("音频输出设备")
     }
   }
 
@@ -992,6 +1019,7 @@ struct RoutePicker: UIViewRepresentable {
 struct HomeView: View {
   @EnvironmentObject var store: MobileStore
   @EnvironmentObject var player: MobilePlayer
+  @ObservedObject private var pluginLibrary = PluginLibrary.shared
 
   var body: some View {
     ScrollView {
@@ -1051,7 +1079,10 @@ struct HomeView: View {
     // 与曲库、设置同一套页面标题：大标题 + 内容从标题下开始。
     .navigationTitle("为你")
     .toolbar { if store.busy { ProgressView() } }
-    .onAppear { logEditorialScene() }
+    .onAppear {
+      pluginLibrary.loadIfNeeded()
+      logEditorialScene()
+    }
   }
 
   /// 验证脚本据此断言「编排真的排出来了」，不靠人看截图数卡片。
@@ -1110,7 +1141,7 @@ struct HomeView: View {
       .buttonStyle(.plain)
       .accessibilityLabel("打开正在播放：\(song.title)")
     } else {
-      Panel {
+      AwakeCard {
         VStack(alignment: .leading, spacing: 12) {
           Text("从第一首开始").font(.title3.weight(.semibold))
           Text("按收藏与真实聆听记录排序，不猜。")
@@ -1166,73 +1197,88 @@ struct HomeView: View {
     }
   }
 
-  /// 在线音乐的推荐位（0.9.56）：插件源的歌原来混进「接下来可以听」的平铺列表里，
-  /// 用户看不出「哪些是在线搜来的」，也没有一个搜歌的固定入口。
-  /// 现在这块只属于在线源：装了插件就有固定位置，没装也给一条到插件管理的路。
+  /// 在线音乐源板块：统一展示已安装插件、已连接在线服务器（Plex / Subsonic / WebDAV / Telegram）
+  /// 以及最近在线曲目；未配置时也常驻显示入口，不再静默隐藏。
   private var onlineSection: some View {
-    let online = store.state.songs.filter { $0.origin == "plugin" }
-    let firstPlugin = PluginLibrary.shared.plugins.first
+    let onlineSongs = store.state.songs.filter { $0.origin == "plugin" }
+    let plugins = pluginLibrary.plugins
+    let servers = store.state.sources
+    let totalOnlineCount = onlineSongs.count
+      + store.state.songs.filter { song in
+        guard let sid = song.sourceID else { return false }
+        return servers.contains(where: { $0.id == sid })
+      }.count
+    let statusText: String = {
+      if totalOnlineCount > 0 { return "\(totalOnlineCount) 首" }
+      if !plugins.isEmpty || !servers.isEmpty { return "\(plugins.count + servers.count) 个源" }
+      return "未配置"
+    }()
+
     return Group {
-      if !online.isEmpty || firstPlugin != nil {
-        AwakeSectionTitle(title: "在线音乐", status: online.isEmpty ? "还没搜过" : "\(online.count) 首")
-        AwakeCard {
-          VStack(spacing: 0) {
-            if let firstPlugin {
-              NavigationLink {
-                PluginSearchView(plugin: firstPlugin)
-              } label: {
-                AwakeRow(
-                  icon: "magnifyingglass", title: "搜在线音乐",
-                  detail: firstPlugin.name + " · 直接加进曲库")
-              }
-              .buttonStyle(.plain)
+      AwakeSectionTitle(title: "在线音乐", status: statusText)
+      AwakeCard {
+        VStack(spacing: 0) {
+          if let firstPlugin = plugins.first {
+            NavigationLink {
+              PluginSearchView(plugin: firstPlugin)
+            } label: {
+              AwakeRow(
+                icon: "magnifyingglass", title: "搜在线音乐",
+                detail: plugins.count > 1
+                  ? "\(firstPlugin.name) 等 \(plugins.count) 个插件 · 点开即播"
+                  : "\(firstPlugin.name) · 点开即播")
             }
-            if firstPlugin != nil && !online.isEmpty { Divider().opacity(0.4) }
-            ForEach(online.prefix(4)) { song in
+            .buttonStyle(.plain)
+            Divider().opacity(0.4)
+          }
+
+          ForEach(servers) { source in
+            let count = store.state.songs.filter { $0.sourceID == source.id }.count
+            Button {
+              store.pendingLibrarySource = source.id
+            } label: {
+              AwakeRow(
+                icon: "server.rack",
+                title: source.name,
+                detail: source.kind.uppercased(),
+                status: count > 0 ? "\(count) 首" : nil)
+            }
+            .buttonStyle(.plain)
+            Divider().opacity(0.4)
+          }
+
+          if !onlineSongs.isEmpty {
+            ForEach(onlineSongs.prefix(4)) { song in
               SongRow(song: song)
               Divider().opacity(0.4).padding(.leading, 60)
             }
+          }
+
+          NavigationLink {
+            PluginsView()
+          } label: {
+            AwakeRow(
+              icon: "puzzlepiece",
+              title: plugins.isEmpty ? "安装在线音乐插件" : "管理在线插件",
+              detail: plugins.isEmpty ? "导入或订阅 MusicFree 兼容插件" : "已装 \(plugins.count) 个插件")
+          }
+          .buttonStyle(.plain)
+
+          if servers.isEmpty {
+            Divider().opacity(0.4)
             NavigationLink {
-              PluginsView()
+              AddMusicView()
             } label: {
-              AwakeRow(icon: "puzzlepiece", title: "管理在线源与插件", detail: "插件商店 · 已装插件")
+              AwakeRow(
+                icon: "plus.circle",
+                title: "连接在线服务器",
+                detail: "Plex · Subsonic · WebDAV · Telegram")
             }
             .buttonStyle(.plain)
           }
         }
       }
     }
-  }
-
-  private var hairline: some View {
-    Rectangle().fill(Color(hex: store.state.skin.colors.border).opacity(0.6))
-      .frame(height: 0.5).padding(.leading, 56)
-  }
-
-  private func entry(
-    icon: String, title: String, detail: String, destination: AnyView
-  ) -> some View {
-    NavigationLink {
-      destination
-    } label: {
-      HStack(spacing: 14) {
-        Image(systemName: icon)
-          .font(.body.weight(.regular))
-          .foregroundStyle(Color(hex: store.state.skin.colors.text))
-          .frame(width: 26)
-        VStack(alignment: .leading, spacing: 2) {
-          Text(title).font(.subheadline.weight(.medium))
-          Text(detail).font(.caption).foregroundStyle(.secondary)
-        }
-        Spacer(minLength: 8)
-        Image(systemName: "chevron.right")
-          .font(.caption.weight(.semibold))
-          .foregroundStyle(Color(hex: store.state.skin.colors.muted))
-      }
-      .padding(.horizontal, 16).padding(.vertical, 13)
-      .contentShape(Rectangle())
-    }
-    .buttonStyle(.plain)
   }
 }
 

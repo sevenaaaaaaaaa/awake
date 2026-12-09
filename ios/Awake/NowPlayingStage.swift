@@ -124,44 +124,25 @@ struct HeroArtwork: View {
 
   var body: some View {
     PlayerPlate(title: song.title, artwork: song.artwork, size: size)
-      .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-    .overlay(
-      RoundedRectangle(cornerRadius: 14, style: .continuous)
-        .stroke(Color.white.opacity(0.08), lineWidth: 0.5))
-    // 进度直接长在封面上：这一页最常被看的是「放到哪了」，
-    // 但进度条在屏底，手指在封面上时不方便确认。一条 3pt 的线就够，不抢封面。
-    .overlay(alignment: .bottomLeading) {
-      let fraction = player.duration > 0 ? player.position / player.duration : 0
-      ZStack(alignment: .leading) {
-        Capsule().fill(Color.white.opacity(0.18))
-        Capsule()
-          .fill(Color(hex: store.state.skin.colors.accent))
-          .frame(width: max(0, min(1, fraction)) * (size - 28))
-      }
-      .frame(width: size - 28, height: 3)
-      .padding(.leading, 14)
-      .padding(.bottom, 12)
-      .allowsHitTesting(false)
-    }
-    .shadow(color: .black.opacity(0.45), radius: 26, x: 0, y: 18)
-    .scaleEffect(expanded ? 1.015 : 1.0)
-    .animation(
-      reduceMotion ? nil : .easeInOut(duration: 12).repeatForever(autoreverses: true),
-      value: expanded
-    )
-    .onAppear { expanded = playing && !reduceMotion }
-    .onChange(of: playing) { _, value in expanded = value && !reduceMotion }
-    .accessibilityHidden(true)
+      .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+      .overlay(
+        RoundedRectangle(cornerRadius: 16, style: .continuous)
+          .stroke(Color.white.opacity(0.08), lineWidth: 0.5))
+      .shadow(color: .black.opacity(0.42), radius: 24, x: 0, y: 16)
+      .scaleEffect(expanded ? 1.012 : 1.0)
+      .animation(
+        reduceMotion ? nil : .easeInOut(duration: 12).repeatForever(autoreverses: true),
+        value: expanded
+      )
+      .onAppear { expanded = playing && !reduceMotion }
+      .onChange(of: playing) { _, value in expanded = value && !reduceMotion }
+      .accessibilityHidden(true)
   }
 }
 
 // MARK: - 跟随歌词
 
-/// 歌词舞台：固定的五行窗口，当前行居中，换行时整块位移。
-///
-/// 不用嵌套 ScrollView —— 外层页面本身要滚动，两层纵向滚动会互相抢手势。
-/// 现在的做法是把所有行画在一个 VStack 里，再用 offset 把当前行对到中间，
-/// 位移交给 0.28 秒的 easeOut。点击任意一行仍然可以跳转。
+/// 歌词舞台：全屏独立态，同时支持时间轴 LRC 滚动与纯文本歌词，不再强截断为单行。
 struct LyricsStage: View {
   @EnvironmentObject var store: MobileStore
   @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
@@ -172,82 +153,106 @@ struct LyricsStage: View {
   var onSeek: (Double) -> Void
   var onEdit: () -> Void
 
-  @ScaledMetric(relativeTo: .body) private var rowHeight: CGFloat = 40
-  private let visibleRows: CGFloat = 5
-
   private var reduceMotion: Bool { systemReduceMotion || forcedReduceMotion }
-  private var lines: [LyricLine] { MediaLyrics.parseCached(song.lyrics ?? "") }
+  private var rawLyrics: String { song.lyrics?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
+  private var lines: [LyricLine] { MediaLyrics.parseCached(rawLyrics) }
+  private var plainLines: [String] { lines.isEmpty ? MediaLyrics.plainLines(rawLyrics) : [] }
   private var current: Int { MediaLyrics.currentIndex(lines, at: position) ?? 0 }
 
   var body: some View {
-    VStack(spacing: 0) {
-      if lines.isEmpty {
-        emptyState
+    Group {
+      if !lines.isEmpty {
+        syncedStage
+      } else if !plainLines.isEmpty {
+        plainStage
       } else {
-        stage
+        emptyState
       }
     }
-    .frame(maxWidth: .infinity)
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
   }
 
-  private var stageHeight: CGFloat { rowHeight * visibleRows }
-
-  /// 当前行永远落在第 3 行：只渲染 current-2…current+2 这五行。
-  /// 不用滚动偏移、不用嵌套 ScrollView —— 居中由结构保证，换行只换这五行。
-  private var window: [Int] { (-2...2).map { current + $0 } }
-
-  private var stage: some View {
-    VStack(spacing: 0) {
-      ForEach(window, id: \.self) { index in
-        if lines.indices.contains(index) {
-          Button {
-            onSeek(lines[index].time)
-          } label: {
-            lyricText(index)
+  private var syncedStage: some View {
+    ScrollViewReader { proxy in
+      ScrollView(showsIndicators: false) {
+        LazyVStack(alignment: .leading, spacing: 18) {
+          Color.clear.frame(height: 60)
+          ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
+            let isCurrent = index == current
+            Button {
+              onSeek(line.time)
+            } label: {
+              Text(line.text)
+                .font(isCurrent ? .title3.weight(.semibold) : .body)
+                .foregroundStyle(
+                  isCurrent
+                    ? Color(hex: store.state.skin.colors.text)
+                    : Color(hex: store.state.skin.colors.muted).opacity(0.62))
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 2)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .id(index)
+            .accessibilityLabel("跳到 \(clock(line.time))：\(line.text)")
           }
-          .buttonStyle(.plain)
-          .accessibilityLabel("跳到 \(clock(lines[index].time))：\(lines[index].text)")
+          Color.clear.frame(height: 120)
+        }
+        .padding(.horizontal, 4)
+      }
+      .mask(
+        LinearGradient(
+          stops: [
+            .init(color: .clear, location: 0),
+            .init(color: .black, location: 0.1),
+            .init(color: .black, location: 0.88),
+            .init(color: .clear, location: 1),
+          ], startPoint: .top, endPoint: .bottom)
+      )
+      .onAppear { proxy.scrollTo(current, anchor: .center) }
+      .onChange(of: current) { _, next in
+        if reduceMotion {
+          proxy.scrollTo(next, anchor: .center)
         } else {
-          Color.clear.frame(height: rowHeight)
+          withAnimation(.easeOut(duration: 0.28)) {
+            proxy.scrollTo(next, anchor: .center)
+          }
         }
       }
+      .accessibilityElement(children: .contain)
+      .accessibilityLabel("歌词")
+      .accessibilityValue(lines.indices.contains(current) ? lines[current].text : "")
     }
-    .frame(height: stageHeight)
-    .clipped()
-    .mask(
-      LinearGradient(
-        stops: [
-          .init(color: .clear, location: 0),
-          .init(color: .black, location: 0.16),
-          .init(color: .black, location: 0.84),
-          .init(color: .clear, location: 1),
-        ], startPoint: .top, endPoint: .bottom)
-    )
-    .animation(reduceMotion ? nil : .easeOut(duration: 0.26), value: current)
-    .accessibilityElement(children: .contain)
-    .accessibilityLabel("歌词")
-    .accessibilityValue(lines.indices.contains(current) ? lines[current].text : "")
   }
 
-  private func lyricText(_ index: Int) -> some View {
-    let line = lines[index]
-    let isCurrent = index == current
-    return Text(line.text)
-      .font(isCurrent ? .title3.weight(.semibold) : .body)
-      .foregroundStyle(
-        isCurrent
-          ? Color(hex: store.state.skin.colors.text)
-          : Color(hex: store.state.skin.colors.muted)
-            .opacity(max(0.28, 0.72 - 0.16 * Double(abs(index - current)))))
-      .lineLimit(1)
-      .minimumScaleFactor(0.8)
-      .frame(maxWidth: .infinity, alignment: .center)
-      .frame(height: rowHeight)
-      .contentShape(Rectangle())
+  private var plainStage: some View {
+    ScrollView(showsIndicators: false) {
+      VStack(alignment: .leading, spacing: 14) {
+        Text("纯文本歌词 · 无时间轴")
+          .font(.caption)
+          .foregroundStyle(Color(hex: store.state.skin.colors.muted).opacity(0.75))
+          .padding(.top, 12)
+        ForEach(Array(plainLines.enumerated()), id: \.offset) { _, line in
+          Text(line)
+            .font(.body)
+            .foregroundStyle(Color(hex: store.state.skin.colors.text).opacity(0.9))
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        Color.clear.frame(height: 60)
+      }
+      .padding(.horizontal, 4)
+    }
+    .accessibilityLabel("歌词")
   }
 
   private var emptyState: some View {
-    VStack(spacing: 10) {
+    VStack(spacing: 12) {
+      Image(systemName: "quote.bubble")
+        .font(.title2)
+        .foregroundStyle(Color(hex: store.state.skin.colors.muted).opacity(0.6))
       Text("还没有歌词")
         .font(.subheadline.weight(.medium))
         .foregroundStyle(Color(hex: store.state.skin.colors.text))
@@ -260,10 +265,44 @@ struct LyricsStage: View {
         .buttonStyle(.borderless)
         .accessibilityIdentifier("addLyricsFromStage")
     }
-    .frame(maxWidth: .infinity)
-    .frame(height: stageHeight)
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
     .padding(.horizontal, 24)
     .accessibilityIdentifier("lyricsEmptyState")
+  }
+}
+
+/// 封面主屏里的单行歌词预览：有歌词时展示当前句，轻点切入全屏歌词态。
+struct LyricPreviewLine: View {
+  @EnvironmentObject var store: MobileStore
+  var song: Song
+  var position: Double
+  var onTap: () -> Void
+
+  private var previewText: String? {
+    let raw = song.lyrics?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    guard !raw.isEmpty else { return nil }
+    let synced = MediaLyrics.parseCached(raw)
+    if let idx = MediaLyrics.currentIndex(synced, at: position), synced.indices.contains(idx) {
+      return synced[idx].text
+    }
+    if let first = synced.first { return first.text }
+    return MediaLyrics.plainLines(raw).first
+  }
+
+  var body: some View {
+    if let text = previewText {
+      Button(action: onTap) {
+        Text(text)
+          .font(.footnote)
+          .foregroundStyle(Color(hex: store.state.skin.colors.muted))
+          .lineLimit(1)
+          .frame(maxWidth: .infinity)
+          .padding(.vertical, 4)
+          .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .accessibilityLabel("查看歌词：\(text)")
+    }
   }
 }
 
@@ -372,53 +411,72 @@ struct PlayerTransportDeck: View {
   }
 }
 
-// MARK: - 播放可视化
+// MARK: - 实时音频频谱
 
-/// 播放可视化条。
-///
-/// 如实说明：iOS 的 AVPlayer 不暴露 PCM（系统限制），桌面那种「播放管线的
-/// 真实频谱」在 iOS 拿不到——这是一组随播放起伏的动效条，表达「正在响」，
-/// 不表达频段能量，也不冒充真频谱。三组错相正弦叠加出自然的高低起伏，
-/// 暂停即静止；减弱动效时是静态中等高度的一排。
+/// 播放可视化条：主引擎走 AVAudioEngine，直接由 mainMixerNode tap + vDSP FFT 的
+/// 真实 28 段频谱能量驱动；仅在 AVPlayer 回退播放冷门容器时降级为柔和动效条。
 struct PlaybackBars: View {
   @EnvironmentObject var store: MobileStore
   @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
   @Environment(\.awakeReducedMotion) private var forcedReduceMotion
 
   var playing: Bool
+  var spectrum: [Float] = []
+  var isLive: Bool = false
   var barCount = 28
 
   private var reduceMotion: Bool { systemReduceMotion || forcedReduceMotion }
   private var accent: Color { Color(hex: store.state.skin.colors.accent) }
 
   var body: some View {
-    TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !playing || reduceMotion)) {
+    Group {
+      if isLive {
+        liveBars
+      } else {
+        fallbackBars
+      }
+    }
+    .frame(height: 36)
+    .accessibilityHidden(true)
+  }
+
+  private var liveBars: some View {
+    HStack(alignment: .bottom, spacing: 4) {
+      ForEach(0..<barCount, id: \.self) { index in
+        let level: CGFloat = (playing && !reduceMotion && index < spectrum.count)
+          ? CGFloat(max(0, min(1, spectrum[index])))
+          : (reduceMotion && playing ? 0.35 : 0)
+        Capsule()
+          .fill(accent.opacity(0.45 + 0.5 * Double(level)))
+          .frame(width: 3, height: 4 + level * 30)
+      }
+    }
+    .frame(height: 36, alignment: .bottom)
+    .frame(maxWidth: .infinity)
+    .animation(reduceMotion ? nil : .linear(duration: 0.05), value: spectrum)
+  }
+
+  private var fallbackBars: some View {
+    TimelineView(.animation(minimumInterval: 1.0 / 24.0, paused: !playing || reduceMotion)) {
       context in
       let t = context.date.timeIntervalSinceReferenceDate
       HStack(alignment: .bottom, spacing: 4) {
         ForEach(0..<barCount, id: \.self) { index in
           Capsule()
-            .fill(accent.opacity(index % 3 == 0 ? 0.9 : 0.55))
-            .frame(width: 3, height: barHeight(index, at: t))
+            .fill(accent.opacity(0.45))
+            .frame(width: 3, height: fallbackHeight(index, at: t))
         }
       }
-      .frame(height: 44, alignment: .bottom)
+      .frame(height: 36, alignment: .bottom)
       .frame(maxWidth: .infinity)
-      .animation(reduceMotion ? nil : .easeInOut(duration: 0.4), value: playing)
     }
-    .frame(height: 44)
-    .accessibilityHidden(true)
   }
 
-  /// 三组错相正弦：主波定节奏、副波做抖动、慢波做整体呼吸。
-  private func barHeight(_ index: Int, at t: TimeInterval) -> CGFloat {
-    let base: CGFloat = reduceMotion ? 18 : 6
-    guard playing, !reduceMotion else { return max(6, base) }
+  private func fallbackHeight(_ index: Int, at t: TimeInterval) -> CGFloat {
+    guard playing else { return 4 }
+    if reduceMotion { return 12 }
     let x = Double(index)
-    let primary = 0.5 + 0.5 * sin(t * 4.2 + x * 0.62)
-    let secondary = 0.5 + 0.5 * sin(t * 7.7 + x * 1.37)
-    let slow = 0.5 + 0.5 * sin(t * 0.9 + x * 0.21)
-    let energy = 0.30 * primary + 0.16 * secondary + 0.18 * slow
-    return base + CGFloat(energy) * 36
+    let wave = 0.5 + 0.5 * sin(t * 2.8 + x * 0.45)
+    return 4 + CGFloat(wave) * 14
   }
 }

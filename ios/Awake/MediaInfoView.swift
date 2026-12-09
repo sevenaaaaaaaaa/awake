@@ -167,7 +167,7 @@ struct MediaInfoView: View {
 struct LyricLine: Identifiable { var time: Double; var text: String; var id: Int }
 enum MediaLyrics {
   static func parse(_ text: String) -> [LyricLine] {
-    guard let regex = try? NSRegularExpression(pattern: "\\[(\\d+):(\\d+(?:\\.\\d+)?)\\]") else { return [] }
+    guard let regex = try? NSRegularExpression(pattern: "\\[(\\d+):(\\d+(?:[.:]\\d+)?)\\]") else { return [] }
     var rows: [LyricLine] = []
     var offset = 0.0
     for line in text.components(separatedBy: .newlines) where line.hasPrefix("[offset:") {
@@ -180,11 +180,24 @@ enum MediaLyrics {
       let content = ns.substring(from: last.range.upperBound).trimmingCharacters(in: .whitespaces)
       guard !content.isEmpty else { continue }
       for match in matches {
-        guard let minutes = Double(ns.substring(with: match.range(at: 1))), let seconds = Double(ns.substring(with: match.range(at: 2))), seconds < 60 else { continue }
+        let secRaw = ns.substring(with: match.range(at: 2)).replacingOccurrences(of: ":", with: ".")
+        guard let minutes = Double(ns.substring(with: match.range(at: 1))), let seconds = Double(secRaw), seconds < 60 else { continue }
         rows.append(.init(time: max(0, minutes * 60 + seconds + offset), text: content, id: rows.count))
       }
     }
     return rows.sorted { $0.time < $1.time }
+  }
+
+  /// 纯文本无时间戳歌词（大多数内嵌 MP3 USLT / FLAC LYRICS 都是这种格式）。
+  static func plainLines(_ text: String) -> [String] {
+    let metaPrefix = ["[ti:", "[ar:", "[al:", "[by:", "[offset:"]
+    return text.components(separatedBy: .newlines)
+      .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+      .filter { line in
+        guard !line.isEmpty else { return false }
+        let lower = line.lowercased()
+        return !metaPrefix.contains { lower.hasPrefix($0) }
+      }
   }
 
   /// 播放页每秒重算好几次 body，歌词不能每次都跑一遍正则。

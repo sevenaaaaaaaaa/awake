@@ -144,9 +144,9 @@ const VIEW_IDS: readonly View[] = [
  * 两个用处：截图验收要一条不用点鼠标的入口；用户想"把这一页发给别人看看"时也靠它。
  * 不认识的 view 一律回首页——URL 里写错一个词不该白屏。
  */
-/** 耳形作为启动首屏：默认开；⌘L 进列表时记下偏好，侧栏「耳形」再切回来。 */
+/** 主壳为默认启动首屏；点击底部播放条封面或侧栏「沉浸舞台」展开全屏播放层。 */
 const earHome = ref(
-  typeof localStorage === "undefined" || localStorage.getItem("awake.earHome") !== "0",
+  typeof localStorage !== "undefined" && localStorage.getItem("awake.earHome") === "1",
 );
 function initialView(): View {
   const wanted = new URLSearchParams(window.location.search).get("view") as View | null;
@@ -1675,16 +1675,18 @@ const totalMinutes = computed(() =>
   Math.round(s.tracks.reduce((n, t) => n + t.duration, 0) / 60),
 );
 const nav = [
-  { id: "ear", icon: "ear", name: "耳形" },
   { id: "home", icon: "home", name: "为你而鸣" },
   { id: "library", icon: "disc", name: "音乐资料库" },
   { id: "favorites", icon: "heart", name: "喜欢的音乐" },
-  { id: "books", icon: "book", name: "听书与播报" },
   { id: "agent", icon: "spark", name: "听歌搭子" },
-  { id: "summary", icon: "chart", name: "本周总结" },
+  { id: "ear", icon: "ear", name: "沉浸舞台" },
+] as const;
+const insightNav = [
+  { id: "books", icon: "book", name: "听书与播报" },
   { id: "shelves", icon: "database", name: "专架" },
   { id: "artists", icon: "headphones", name: "艺人画像" },
   { id: "adapt", icon: "sliders", name: "适配报告" },
+  { id: "summary", icon: "chart", name: "本周总结" },
 ] as const;
 function resetScroll() {
   requestAnimationFrame(() =>
@@ -1990,6 +1992,14 @@ function keydown(e: KeyboardEvent) {
     return;
   }
   if (e.key === "Escape") {
+    const hadModal =
+      commandOpen.value ||
+      sourceOpen.value ||
+      saveOpen.value ||
+      queueOpen.value ||
+      swipeOpen.value ||
+      importOpen.value ||
+      dataOpen.value;
     commandOpen.value = false;
     sourceOpen.value = false;
     saveOpen.value = false;
@@ -1997,6 +2007,9 @@ function keydown(e: KeyboardEvent) {
     swipeOpen.value = false;
     importOpen.value = false;
     dataOpen.value = false;
+    if (!hadModal && view.value === "ear") {
+      goList();
+    }
     return;
   }
   // 耳形的两个出入口：耳朵里按 L 去列表，别处按 E 回耳朵；偏好都记下来。
@@ -2397,7 +2410,18 @@ onUnmounted(() => {
           把喜欢的此刻，存成歌单。
         </div>
       </div>
-      <div class="nav-caption">探索更多</div>
+      <div class="nav-caption">探索与洞察</div>
+      <button
+        v-for="item in insightNav"
+        :key="item.id"
+        :aria-label="item.name"
+        class="nav-item"
+        :class="{ active: view === item.id }"
+        :aria-current="view === item.id ? 'page' : undefined"
+        @click="go(item.id)"
+      >
+        <Icon :name="item.icon" :size="18" /><span>{{ item.name }}</span>
+      </button>
       <button
         class="nav-item"
         aria-label="灵感工作室"
@@ -3983,7 +4007,7 @@ onUnmounted(() => {
     </aside>
 
     <footer class="player">
-      <button class="now-info" aria-label="打开沉浸播放" @click="go('stage')">
+      <button class="now-info" aria-label="打开沉浸舞台" @click="goEar()">
         <Artwork :path="s.now?.artwork_path" :seed="s.now?.album || s.now?.title" :style-name="s.now?.media_info?.cover_style" /><span
           ><strong>{{ s.now?.title || "让好音乐，开始。" }}</strong
           ><small>{{

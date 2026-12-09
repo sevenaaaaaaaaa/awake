@@ -1438,14 +1438,28 @@ enum Secrets {
         }
       }
     }
+    let artworkDir = url.deletingLastPathComponent().deletingLastPathComponent()
+      .appendingPathComponent("Artwork")
+    // 优先用字节级解析：直接取 ID3v2 APIC 前封面（type 3）与 FLAC PICTURE/VORBIS_COMMENT，
+    // 避免 AVFoundation 先盲取第一个 APIC（常是艺人照/背面）导致前封面逻辑被跳过。
+    let parsedBytes = TagBytes.parse(Self.headData(of: url, limit: 8 * 1024 * 1024) ?? Data())
+    if let text = parsedBytes.lyrics?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
+      song.lyrics = text
+    }
+    if let picture = parsedBytes.frontCover,
+      let artwork = try? MediaArt.persist(picture, directory: artworkDir)
+    {
+      song.artwork = artwork
+    }
     if let items = try? await asset.load(.metadata) {
       for item in items {
         let identifier = (item.identifier?.rawValue ?? "").lowercased()
         if item.commonKey == .commonKeyArtwork || identifier.contains("apic") || identifier.contains("covr"),
            song.artwork == nil, let data = try? await item.load(.dataValue) {
-          song.artwork = try? MediaArt.persist(data, directory: url.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Artwork"))
+          song.artwork = try? MediaArt.persist(data, directory: artworkDir)
         }
-        if identifier.contains("uslt") || identifier.contains("lyrics") || identifier.contains("lyr") {
+        if (song.lyrics?.isEmpty ?? true),
+           identifier.contains("uslt") || identifier.contains("lyrics") || identifier.contains("lyr") {
           song.lyrics = try? await item.load(.stringValue)
         }
         if identifier.contains("comment") || identifier.contains("comm") || identifier.contains("cmt") {
@@ -1453,22 +1467,36 @@ enum Secrets {
         }
       }
     }
-    // 0.9.56：MP3 的 USLT/APIC 前封面、FLAC 的 LYRICS/BLOCK_PICTURE 在 AVFoundation
-    // 里 identifier 常为 nil，上面的匹配几乎永远落空（用户看到「歌词全部没有识别出来」）。
-    // 按字节手动解析补齐——只在缺的时候才读文件头（≤8 MB，ID3v2 大封面也够）。
-    if (song.lyrics?.isEmpty ?? true) || song.artwork == nil {
-      let parsed = TagBytes.parse(Self.headData(of: url, limit: 8 * 1024 * 1024) ?? Data())
-      if song.lyrics?.isEmpty ?? true, let text = parsed.lyrics?.trimmingCharacters(in: .whitespacesAndNewlines),
-        !text.isEmpty {
-        song.lyrics = text
-      }
-      if song.artwork == nil, let picture = parsed.frontCover,
-        let artwork = try? MediaArt.persist(
-          picture,
-          directory: url.deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("Artwork")) {
-        song.artwork = artwork
-      }
+    return song
+  }
+
+  /// 老曲库按需补齐：播放到一首缺歌词或缺封面的本地歌时，用字节解析补齐并落盘，
+  /// 避免用户必须删除重导才能看到修复效果。
+  @MainActor func backfillMetadataIfNeeded(for songID: String) async -> Song? {
+    guard let idx = state.songs.firstIndex(where: { $0.id == songID }) else { return nil }
+    var song = state.songs[idx]
+    let needsLyrics = song.lyrics?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true
+    let needsArtwork = song.artwork == nil
+    guard needsLyrics || needsArtwork, let url = localURL(song) else { return song }
+    let artworkDir = url.deletingLastPathComponent().deletingLastPathComponent()
+      .appendingPathComponent("Artwork")
+    let parsed = await Task.detached(priority: .utility) {
+      TagBytes.parse(Self.headData(of: url, limit: 8 * 1024 * 1024) ?? Data())
+    }.value
+    var changed = false
+    if needsLyrics, let text = parsed.lyrics?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
+      song.lyrics = text
+      changed = true
+    }
+    if needsArtwork, let picture = parsed.frontCover,
+      let saved = try? MediaArt.persist(picture, directory: artworkDir)
+    {
+      song.artwork = saved
+      changed = true
+    }
+    if changed, let latestIdx = state.songs.firstIndex(where: { $0.id == songID }) {
+      state.songs[latestIdx] = song
+      save()
     }
     return song
   }
