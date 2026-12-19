@@ -1,0 +1,63 @@
+name: windows-ci
+
+on:
+  push:
+    branches:
+      - main
+      - "**windows**"
+  pull_request:
+    paths:
+      - "rust/**"
+      - "ui/**"
+      - "Tools/build_windows_app.ps1"
+      - ".github/workflows/**"
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+
+      - name: Install UI dependencies
+        run: npm ci --prefix ui
+
+      - name: Test & build UI
+        run: |
+          npm test --prefix ui
+          npm run build --prefix ui
+
+      - name: Test Rust crates on Windows
+        run: cargo test --manifest-path rust/Cargo.toml -p awake-core -p awake-app --lib
+
+      - name: Build Windows portable & NSIS installer
+        shell: pwsh
+        run: pwsh -File Tools/build_windows_app.ps1 -WithInstaller -SkipUi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-ci-build
+          path: |
+            dist-windows/Awake-*-windows-x64-setup.exe
+            dist-windows/Awake-*-windows-x64-setup.exe.sha256
+            dist-windows/Awake-*-windows-x64-portable.zip
+            dist-windows/Awake-*-windows-x64-portable.zip.sha256
+          if-no-files-found: error

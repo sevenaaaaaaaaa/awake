@@ -999,11 +999,32 @@ pub fn reveal_generation(id: String, state: State<'_, AppState>) -> Result<(), S
     if !path.starts_with(root) {
         return Err("作品路径超出保存目录".into());
     }
-    std::process::Command::new("open")
-        .arg("-R")
-        .arg(path)
-        .spawn()
-        .map_err(|_| "无法在 Finder 中显示作品")?;
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg("-R")
+            .arg(path)
+            .spawn()
+            .map_err(|_| "无法在 Finder 中显示作品")?;
+    }
+    #[cfg(target_os = "windows")]
+    {
+        // std::fs::canonicalize 在 Windows 返回 \\?\ 前缀，explorer.exe /select, 不认它。
+        let display = path.to_string_lossy();
+        let clean = display.strip_prefix(r"\\?\").unwrap_or(&display);
+        std::process::Command::new("explorer.exe")
+            .arg(format!("/select,{clean}"))
+            .spawn()
+            .map_err(|_| "无法在资源管理器中显示作品")?;
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        let dir = path.parent().unwrap_or(&path);
+        std::process::Command::new("xdg-open")
+            .arg(dir)
+            .spawn()
+            .map_err(|_| "无法在文件管理器中显示作品")?;
+    }
     Ok(())
 }
 

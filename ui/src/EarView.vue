@@ -9,6 +9,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import type { EarPick } from "./types";
 import EarSoundSheet from "./EarSoundSheet.vue";
+import { modShortcutK } from "./platform";
 import {
   BANDS,
   EQ_FREQS,
@@ -789,7 +790,7 @@ function hideTip() {
     </text>
     <g class="legend">
       <text x="36" y="1006">轻点 播放/暂停　　按住 听原样　　拖动 捏一段　　悬停 看依据</text>
-      <text x="36" y="1026">点中心 说　　　 L 列表　　　⌘K 找一首</text>
+      <text x="36" y="1026">点中心 说　　　 L 列表　　　{{ modShortcutK }} 找一首</text>
     </g>
     <text ref="readout" x="1644" y="1026" text-anchor="end" class="readout"></text>
   </svg>

@@ -4,7 +4,10 @@
     -apple-system,
     BlinkMacSystemFont,
     "SF Pro Display",
+    "Segoe UI Variable",
+    "Segoe UI",
     "PingFang SC",
+    "Microsoft YaHei UI",
     "Microsoft YaHei",
     sans-serif;
   color: var(--text);
@@ -26,7 +29,7 @@
   --green: #a8aeb6;
   --sidebar: 224px;
   --player: 96px;
-  --mono: "SFMono-Regular", Consolas, monospace;
+  --mono: "SFMono-Regular", "Cascadia Mono", Consolas, monospace;
 }
 * {
   box-sizing: border-box;
@@ -181,6 +184,9 @@ kbd {
   border-right: 1px solid var(--line);
   min-height: 0;
   overflow: auto;
+}
+:root[data-platform="windows"] .sidebar {
+  padding-top: 20px;
 }
 .brand {
   display: flex;

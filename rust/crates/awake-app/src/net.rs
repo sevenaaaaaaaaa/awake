@@ -1,11 +1,12 @@
-//! 网络出口：把 macOS 系统代理接进 reqwest 客户端。
+//! 网络出口：把系统代理（macOS scutil / Windows Internet Settings）接进 reqwest 客户端。
 //!
 //! 插件 / Plex 的海外请求在直连网络下经常超时（「在线源全部报错」的根因之一）。
 //! 用户开 Clash 等工具的**系统代理**后，这里读到的代理会让所有来源请求走出口——
 //! reqwest 默认只读环境变量，不读系统代理，所以必须自己接。
-//! 排除名单（ExceptionsList）同样尊重：LAN 里的 NAS 不走代理。
+//! 排除名单（ExceptionsList / ProxyOverride）同样尊重：LAN 里的 NAS 不走代理。
 
 use parking_lot::Mutex;
+#[cfg(target_os = "macos")]
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -32,7 +33,7 @@ fn system_proxy() -> SystemProxy {
             }
         }
     }
-    let fresh = read_scutil_proxy();
+    let fresh = read_system_proxy();
     *CACHE.lock() = Some((Instant::now(), fresh.clone()));
     fresh
 }
@@ -47,6 +48,22 @@ pub fn system_proxy_for(host: &str) -> Option<String> {
     Some(url)
 }
 
+#[cfg(target_os = "macos")]
+fn read_system_proxy() -> SystemProxy {
+    read_scutil_proxy()
+}
+
+#[cfg(target_os = "windows")]
+fn read_system_proxy() -> SystemProxy {
+    read_windows_registry_proxy()
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+fn read_system_proxy() -> SystemProxy {
+    SystemProxy::default()
+}
+
+#[cfg(target_os = "macos")]
 fn read_scutil_proxy() -> SystemProxy {
     let mut proxy = SystemProxy::default();
     let Ok(out) = Command::new("scutil").arg("--proxy").output() else {
@@ -110,9 +127,150 @@ fn read_scutil_proxy() -> SystemProxy {
     proxy
 }
 
+#[cfg(any(target_os = "windows", test))]
+fn parse_windows_proxy(server: &str, override_list: &str) -> SystemProxy {
+    let mut proxy = SystemProxy::default();
+    let trimmed = server.trim();
+    if !trimmed.is_empty() {
+        if trimmed.contains('=') {
+            // 形态：http=127.0.0.1:7890;https=127.0.0.1:7890;socks=127.0.0.1:7891
+            let mut https = None;
+            let mut http = None;
+            let mut socks = None;
+            for entry in trimmed.split(';') {
+                let Some((scheme, addr)) = entry.split_once('=') else {
+                    continue;
+                };
+                let addr = addr.trim();
+                if addr.is_empty() {
+                    continue;
+                }
+                match scheme.trim().to_ascii_lowercase().as_str() {
+                    "https" => https = Some(addr.to_string()),
+                    "http" => http = Some(addr.to_string()),
+                    "socks" | "socks5" => socks = Some(addr.to_string()),
+                    _ => {}
+                }
+            }
+            if let Some(addr) = https.or(http) {
+                proxy.url = Some(if addr.contains("://") {
+                    addr
+                } else {
+                    format!("http://{addr}")
+                });
+            } else if let Some(addr) = socks {
+                proxy.url = Some(if addr.contains("://") {
+                    addr
+                } else {
+                    format!("socks5://{addr}")
+                });
+            }
+        } else {
+            proxy.url = Some(if trimmed.contains("://") {
+                trimmed.to_string()
+            } else {
+                format!("http://{trimmed}")
+            });
+        }
+    }
+    proxy.exceptions = override_list
+        .split([';', ','])
+        .map(|item| item.trim().to_lowercase())
+        .filter(|item| !item.is_empty())
+        .collect();
+    proxy
+}
+
+#[cfg(target_os = "windows")]
+fn read_windows_registry_proxy() -> SystemProxy {
+    use windows_sys::Win32::Foundation::ERROR_SUCCESS;
+    use windows_sys::Win32::System::Registry::{
+        RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ,
+        REG_DWORD, REG_EXPAND_SZ, REG_SZ,
+    };
+
+    fn wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    unsafe fn query_dword(key: HKEY, name: &str) -> Option<u32> {
+        let name_w = wide(name);
+        let mut kind = 0u32;
+        let mut value = 0u32;
+        let mut size = std::mem::size_of::<u32>() as u32;
+        let status = RegQueryValueExW(
+            key,
+            name_w.as_ptr(),
+            std::ptr::null(),
+            &mut kind,
+            &mut value as *mut u32 as *mut u8,
+            &mut size,
+        );
+        if status == ERROR_SUCCESS && kind == REG_DWORD {
+            Some(value)
+        } else {
+            None
+        }
+    }
+
+    unsafe fn query_string(key: HKEY, name: &str) -> Option<String> {
+        let name_w = wide(name);
+        let mut kind = 0u32;
+        let mut size = 0u32;
+        let status = RegQueryValueExW(
+            key,
+            name_w.as_ptr(),
+            std::ptr::null(),
+            &mut kind,
+            std::ptr::null_mut(),
+            &mut size,
+        );
+        if status != ERROR_SUCCESS || size == 0 || (kind != REG_SZ && kind != REG_EXPAND_SZ) {
+            return None;
+        }
+        let mut buf = vec![0u16; (size as usize).div_ceil(2)];
+        let status = RegQueryValueExW(
+            key,
+            name_w.as_ptr(),
+            std::ptr::null(),
+            &mut kind,
+            buf.as_mut_ptr() as *mut u8,
+            &mut size,
+        );
+        if status != ERROR_SUCCESS {
+            return None;
+        }
+        let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+        Some(String::from_utf16_lossy(&buf[..end]))
+    }
+
+    let subkey = wide(r"Software\Microsoft\Windows\CurrentVersion\Internet Settings");
+    let mut key: HKEY = std::ptr::null_mut();
+    unsafe {
+        if RegOpenKeyExW(HKEY_CURRENT_USER, subkey.as_ptr(), 0, KEY_READ, &mut key)
+            != ERROR_SUCCESS
+        {
+            return SystemProxy::default();
+        }
+        let enabled = query_dword(key, "ProxyEnable").unwrap_or(0) != 0;
+        let result = if enabled {
+            let server = query_string(key, "ProxyServer").unwrap_or_default();
+            let overrides = query_string(key, "ProxyOverride").unwrap_or_default();
+            parse_windows_proxy(&server, &overrides)
+        } else {
+            SystemProxy::default()
+        };
+        RegCloseKey(key);
+        result
+    }
+}
+
 fn host_matches_exceptions(host: &str, exceptions: &[String]) -> bool {
     let host = host.trim_start_matches('.').to_lowercase();
     exceptions.iter().any(|pattern| {
+        if pattern == "<local>" {
+            return !host.contains('.');
+        }
         if pattern.contains('/') {
             return ipv4_in_cidr(&host, pattern);
         }
@@ -189,4 +347,28 @@ pub fn apply(
         }
     }
     builder
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_windows_proxy_server_and_overrides() {
+        let simple = parse_windows_proxy("127.0.0.1:7890", "localhost;192.168.*;<local>");
+        assert_eq!(simple.url.as_deref(), Some("http://127.0.0.1:7890"));
+        assert!(host_matches_exceptions("localhost", &simple.exceptions));
+        assert!(host_matches_exceptions("my-nas", &simple.exceptions));
+        assert!(host_matches_exceptions("192.168.1.20", &simple.exceptions));
+        assert!(!host_matches_exceptions("app.plex.tv", &simple.exceptions));
+
+        let per_scheme = parse_windows_proxy(
+            "http=127.0.0.1:7890;https=127.0.0.1:7891;socks=127.0.0.1:7892",
+            "",
+        );
+        assert_eq!(per_scheme.url.as_deref(), Some("http://127.0.0.1:7891"));
+
+        let socks_only = parse_windows_proxy("socks=127.0.0.1:1080", "");
+        assert_eq!(socks_only.url.as_deref(), Some("socks5://127.0.0.1:1080"));
+    }
 }

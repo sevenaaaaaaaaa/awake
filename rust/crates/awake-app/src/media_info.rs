@@ -549,17 +549,38 @@ pub async fn import_media_attachment(
 ) -> Result<Option<Attachment>, String> {
     let dir = state.data_dir.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let output = std::process::Command::new("osascript")
-            .args([
-                "-e",
-                "POSIX path of (choose file with prompt \"选择封面、歌词或评论资料\")",
-            ])
-            .output()
-            .map_err(|e| e.to_string())?;
-        if !output.status.success() {
+        #[cfg(target_os = "macos")]
+        let chosen: Option<PathBuf> = {
+            let output = std::process::Command::new("osascript")
+                .args([
+                    "-e",
+                    "POSIX path of (choose file with prompt \"选择封面、歌词或评论资料\")",
+                ])
+                .output()
+                .map_err(|e| e.to_string())?;
+            if !output.status.success() {
+                None
+            } else {
+                Some(PathBuf::from(String::from_utf8_lossy(&output.stdout).trim()))
+            }
+        };
+        #[cfg(target_os = "windows")]
+        let chosen: Option<PathBuf> = {
+            let mut dialog = rfd::FileDialog::new().set_title("选择封面、歌词或评论资料");
+            dialog = if kind == "cover" {
+                dialog.add_filter("图片", &["png", "jpg", "jpeg", "webp", "bmp"])
+            } else {
+                dialog.add_filter("歌词或文本", &["lrc", "txt", "md"])
+            };
+            dialog.pick_file()
+        };
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        let chosen: Option<PathBuf> = {
+            return Err("当前平台暂不支持文件选择器".into());
+        };
+        let Some(path) = chosen else {
             return Ok(None);
-        }
-        let path = PathBuf::from(String::from_utf8_lossy(&output.stdout).trim());
+        };
         let size = std::fs::metadata(&path).map_err(|e| e.to_string())?.len();
         let limit = if kind == "cover" {
             8 * 1024 * 1024

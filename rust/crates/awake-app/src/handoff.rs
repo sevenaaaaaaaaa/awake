@@ -140,10 +140,7 @@ impl Gate {
 
 fn random_code() -> String {
     let mut bytes = [0u8; 8];
-    if std::fs::File::open("/dev/urandom")
-        .and_then(|mut file| file.read_exact(&mut bytes))
-        .is_err()
-    {
+    if getrandom::fill(&mut bytes).is_err() {
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos() as u64)
@@ -153,8 +150,9 @@ fn random_code() -> String {
     format!("{:06}", u64::from_le_bytes(bytes) % 1_000_000)
 }
 
-/// 主机名：优先 macOS 的 LocalHostName，失败再退回环境变量。
+/// 主机名：macOS 优先 LocalHostName，其它平台读环境变量（Windows 为 COMPUTERNAME）。
 pub(crate) fn host_name() -> String {
+    #[cfg(target_os = "macos")]
     if let Ok(output) = std::process::Command::new("scutil")
         .args(["--get", "LocalHostName"])
         .output()

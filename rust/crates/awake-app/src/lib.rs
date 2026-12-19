@@ -94,13 +94,46 @@ impl AppState {
 }
 
 fn default_data_dir() -> PathBuf {
-    // macOS: ~/Library/Application Support/com.seven.awake
-    //
     // 刻意不用 "Awake": Swift 版 v0.2 的曲库缓存就写在那里 (library.json 用 camelCase,
     // 和这边的 snake_case 不是同一个 schema)。两个应用共用一份 store 会互相覆盖,
     // 谁后存谁赢 —— 所以 Rust 版用自己的 bundle id 作为目录名。
-    let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
-    PathBuf::from(home).join("Library/Application Support/com.seven.awake")
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(appdata) = std::env::var("APPDATA") {
+            if !appdata.trim().is_empty() {
+                return PathBuf::from(appdata).join("com.seven.awake");
+            }
+        }
+        if let Ok(local) = std::env::var("LOCALAPPDATA") {
+            if !local.trim().is_empty() {
+                return PathBuf::from(local).join("com.seven.awake");
+            }
+        }
+        if let Ok(profile) = std::env::var("USERPROFILE") {
+            if !profile.trim().is_empty() {
+                return PathBuf::from(profile)
+                    .join("AppData")
+                    .join("Roaming")
+                    .join("com.seven.awake");
+            }
+        }
+        PathBuf::from(".").join("com.seven.awake")
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
+        PathBuf::from(home).join("Library/Application Support/com.seven.awake")
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        if let Ok(xdg) = std::env::var("XDG_DATA_HOME") {
+            if !xdg.trim().is_empty() {
+                return PathBuf::from(xdg).join("com.seven.awake");
+            }
+        }
+        let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
+        PathBuf::from(home).join(".local/share/com.seven.awake")
+    }
 }
 
 /// 扫描结果，直接给前端用。
@@ -922,16 +955,33 @@ pub fn normalize_music_path(raw: &str) -> Result<String, String> {
     }
     if let Some(rest) = text.strip_prefix("file://") {
         // file:///Users/x/My%20Music -> /Users/x/My Music
+        // file:///C:/Users/x/My%20Music -> C:/Users/x/My Music
         let rest = rest.strip_prefix("localhost").unwrap_or(rest);
         text = percent_decode(rest);
+        let bytes = text.as_bytes();
+        if bytes.len() >= 4
+            && bytes[0] == b'/'
+            && bytes[1].is_ascii_alphabetic()
+            && bytes[2] == b':'
+            && (bytes[3] == b'/' || bytes[3] == b'\\')
+        {
+            text.remove(0);
+        }
     }
-    if text == "~" || text.starts_with("~/") {
-        let home = std::env::var("HOME").unwrap_or_default();
+    if text == "~" || text.starts_with("~/") || text.starts_with("~\\") {
+        let home = std::env::var("HOME")
+            .or_else(|_| std::env::var("USERPROFILE"))
+            .unwrap_or_default();
         if !home.is_empty() {
             text = format!("{home}{}", &text[1..]);
         }
     }
-    while text.len() > 1 && text.ends_with('/') {
+    while text.len() > 1 && (text.ends_with('/') || text.ends_with('\\')) {
+        // 保留 Windows 盘符根（例如 C:\ 或 C:/），避免削成 C: 变成当前目录相对路径。
+        let bytes = text.as_bytes();
+        if bytes.len() == 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+            break;
+        }
         text.pop();
     }
     if text.trim().is_empty() {
@@ -997,13 +1047,21 @@ fn probe_music_dir(path: &std::path::Path) -> MusicPathProbe {
                 message,
             }
         }
-        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => MusicPathProbe {
-            kind: "unreadable".into(),
-            path: path.to_string_lossy().to_string(),
-            audio_count: 0,
-            sample: Vec::new(),
-            message: "系统不允许 Awake 读这个文件夹：打开「系统设置 → 隐私与安全性 → 文件与文件夹」给 Awake 打开权限，或把音乐放到「音乐」文件夹再选".into(),
-        },
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+            #[cfg(target_os = "macos")]
+            let message = "系统不允许 Awake 读这个文件夹：打开「系统设置 → 隐私与安全性 → 文件与文件夹」给 Awake 打开权限，或把音乐放到「音乐」文件夹再选";
+            #[cfg(target_os = "windows")]
+            let message = "系统不允许 Awake 读这个文件夹：请检查文件夹访问权限或 Windows 安全中心的文件夹访问控制，或把音乐放到用户「音乐」文件夹再选";
+            #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+            let message = "系统不允许 Awake 读这个文件夹：请检查目录读取权限后重试";
+            MusicPathProbe {
+                kind: "unreadable".into(),
+                path: path.to_string_lossy().to_string(),
+                audio_count: 0,
+                sample: Vec::new(),
+                message: message.into(),
+            }
+        }
         Err(_) => MusicPathProbe {
             kind: "unreadable".into(),
             path: path.to_string_lossy().to_string(),
@@ -1086,7 +1144,14 @@ async fn pick_music_folder() -> Result<Option<String>, String> {
                 String::from_utf8_lossy(&output.stdout).trim().to_string(),
             ))
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(target_os = "windows")]
+        {
+            Ok(rfd::FileDialog::new()
+                .set_title("选择你的音乐文件夹")
+                .pick_folder()
+                .map(|p| p.to_string_lossy().to_string()))
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
         {
             Err("请直接填写音乐文件夹路径".into())
         }
@@ -1134,7 +1199,22 @@ async fn pick_music_files() -> Result<Vec<String>, String> {
                 .map(str::to_string)
                 .collect())
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(target_os = "windows")]
+        {
+            let picked = rfd::FileDialog::new()
+                .set_title("选择要导入的音频文件（可多选）")
+                .add_filter(
+                    "音频文件",
+                    &["flac", "alac", "mp3", "m4a", "m4b", "aac", "wav", "aiff", "aif", "ogg", "opus", "caf"],
+                )
+                .pick_files();
+            Ok(picked
+                .unwrap_or_default()
+                .into_iter()
+                .map(|p| p.to_string_lossy().to_string())
+                .collect())
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
         {
             Ok(Vec::new())
         }
@@ -1392,6 +1472,19 @@ mod path_tests {
             normalize_music_path("file:///Users/x/My%20Music").unwrap(),
             "/Users/x/My Music"
         );
+        assert_eq!(
+            normalize_music_path(r"  C:\Users\x\Music\  ").unwrap(),
+            r"C:\Users\x\Music"
+        );
+        assert_eq!(
+            normalize_music_path(r#""D:\My Music\""#).unwrap(),
+            r"D:\My Music"
+        );
+        assert_eq!(
+            normalize_music_path("file:///C:/Users/x/My%20Music").unwrap(),
+            "C:/Users/x/My Music"
+        );
+        assert_eq!(normalize_music_path(r"C:\").unwrap(), r"C:\");
         assert!(normalize_music_path("   ").is_err());
     }
 

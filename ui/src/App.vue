@@ -21,6 +21,7 @@ import EarStage from "./EarStage.vue";
 import AlbumWall from "./AlbumWall.vue";
 import type { EarPick } from "./types";
 import { BYPASS_KEY, flatGains, hasAudibleEq, isBypassKey } from "./bypassKey";
+import { credentialStoreName, fileManagerName, modKey } from "./platform";
 import Artwork from "./Artwork.vue";
 import TrackList from "./TrackList.vue";
 import SwipeMode from "./SwipeMode.vue";
@@ -318,7 +319,7 @@ async function saveAIService(kind: "curator" | "music") {
     });
     curatorKey.value = "";
     musicKey.value = "";
-    s.toast("服务配置已保存，密钥保存在系统钥匙串");
+    s.toast(`服务配置已保存，密钥保存在${credentialStoreName}`);
   });
 }
 async function generateTrack() {
@@ -2060,11 +2061,11 @@ function keydown(e: KeyboardEvent) {
     }
     return;
   }
-  if (e.metaKey && e.key === "ArrowRight") {
+  if ((e.metaKey || e.ctrlKey) && e.key === "ArrowRight") {
     e.preventDefault();
     void s.next();
   }
-  if (e.metaKey && e.key === "ArrowLeft") {
+  if ((e.metaKey || e.ctrlKey) && e.key === "ArrowLeft") {
     e.preventDefault();
     void s.previous();
   }
@@ -2347,7 +2348,7 @@ onUnmounted(() => {
     />
     <aside class="sidebar">
       <button class="search-launch" @click="commandOpen = true">
-        <Icon name="search" /><span>找一首音乐</span><kbd>⌘ K</kbd>
+        <Icon name="search" /><span>找一首音乐</span><kbd>{{ modKey }} K</kbd>
       </button>
       <div class="nav-caption">聆听</div>
       <nav aria-label="主导航">
@@ -3157,7 +3158,7 @@ onUnmounted(() => {
                   v-model="curatorKey"
                   type="password"
                   autocomplete="off"
-                  placeholder="仅写入系统钥匙串；留空保留原密钥"
+                  :placeholder="`仅写入${credentialStoreName}；留空保留原密钥`"
               /></label>
               <p>
                 支持 Chat Completions 与 JSON
@@ -3760,7 +3761,7 @@ onUnmounted(() => {
                   v-model="musicKey"
                   type="password"
                   autocomplete="off"
-                  placeholder="仅保存在系统钥匙串"
+                  :placeholder="`仅保存在${credentialStoreName}`"
               /></label>
               <p>
                 账号需具有对应音乐 API
@@ -4311,7 +4312,9 @@ onUnmounted(() => {
                 type="password"
                 autocomplete="off"
                 :placeholder="
-                  sourceKind === 'plex' ? '服务器访问令牌' : '仅存入系统钥匙串'
+                  sourceKind === 'plex'
+                    ? '服务器访问令牌'
+                    : `仅存入${credentialStoreName}`
                 " /></label
           ></template>
           <div v-if="sourceKind === 'plex' && desktop" class="plex-login">
@@ -4413,7 +4416,7 @@ onUnmounted(() => {
             证书（仅此来源）</label
           >
           <p v-if="sourceKind === 'smb'" class="muted">
-            先在 Finder
+            先在 {{ fileManagerName }}
             或网盘客户端挂载，再选择目录。未挂载网盘可使用服务商提供的
             WebDAV；当前不解析网盘分享链接。
           </p>
@@ -4421,11 +4424,11 @@ onUnmounted(() => {
             v-else-if="sourceKind === 'webdav' || sourceKind === 'plex'"
             class="muted"
           >
-            凭据保存在系统钥匙串。音频使用 HTTP Range
+            凭据保存在{{ credentialStoreName }}。音频使用 HTTP Range
             按需读取，服务器需要支持字节范围请求。
           </p>
           <TelegramSource v-if="sourceKind === 'telegram' && !telegramReady" :url="sourcePath" :secret="sourceSecret" :disabled="s.busy" @selected="url => sourcePath = url" />
-          <p v-if="sourceKind === 'telegram' && telegramReady" class="muted">已选择个人媒体库。连接后读取所选来源最近的消息；登录会话保存在你自己的连接器设备，访问令牌保存在系统钥匙串。</p>
+          <p v-if="sourceKind === 'telegram' && telegramReady" class="muted">已选择个人媒体库。连接后读取所选来源最近的消息；登录会话保存在你自己的连接器设备，访问令牌保存在{{ credentialStoreName }}。</p>
           <p v-if="sourceKind === 'rss'" class="muted">
             只读取 RSS / Atom
             标题并匹配自己的曲库，不读取其中的音频地址。请填写名称；有重名版本的条目不会自动匹配。

@@ -72,7 +72,15 @@ shasum -a 256 "$HOME/Library/Mobile Documents/com~apple~CloudDocs/Awake-<版本>
 
 ## 6. 线上打包（推荐，省本机资源）
 
-`.github/workflows/release.yml` 只出 **macOS**：`Awake-<ver>-macos-arm64.zip` + `.sha256`。
+`.github/workflows/release.yml` 同时出 **macOS** 与 **Windows** 桌面产物：
+- macOS：`Awake-<ver>-macos-arm64.zip` + `.sha256`
+- Windows：`Awake-<ver>-windows-x64-setup.exe`（NSIS 安装包）与 `Awake-<ver>-windows-x64-portable.zip`（便携包）及 `.sha256`
+
+本地在 Windows 机器上构建可执行：
+```powershell
+pwsh -File Tools/build_windows_app.ps1 -WithInstaller
+```
+
 iOS 的 IPA 仍由本地 `Tools/build_ios_app.sh` 出，再复制到 iCloud。
 
 - 触发：推送 `v<ver>` tag，或在 Actions 页面手动运行并填版本号。
@@ -98,6 +106,7 @@ Xcode 16.4 的 lipo 在 CI 上把文件路径当成架构名（`unknown architec
 | 产物 | 本地位置 | 线上位置 |
 | --- | --- | --- |
 | macOS App | `dist-rust/Awake.app` → `/Applications/Awake.app` | Release 附件 `Awake-<ver>-macos-arm64.zip` |
+| Windows App | `dist-windows/Awake-<ver>-windows-x64-setup.exe` 与 `portable.zip` | Release 附件 `Awake-<ver>-windows-x64-setup.exe` / `portable.zip` |
 | iOS IPA | `dist-ios/Awake-<ver>-ios-arm64-unsigned.ipa` | Release 附件 + iCloud Drive 根目录 |
 | 发布说明 | `docs/releases/v<ver>.md` | Release 正文 |
 

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * MusicBee 导入面板（macOS 桌面）。
+ * MusicBee 导入面板（桌面端）。
  *
  * 与 `awake-cli mbl apply` 同一套核心，界面上只多两件事：
  * 选文件、把数字摆出来让人自己决定要不要写。
@@ -130,7 +130,7 @@ async function runApply() {
         只读那个文件，不写回；导入前会先备份曲库。
       </p>
 
-      <p v-if="!desktop" class="hint">这条只有 macOS 桌面版能做，手机端读不到那个文件。</p>
+      <p v-if="!desktop" class="hint">这条只有桌面版能做，手机端读不到那个文件。</p>
 
       <div class="row">
         <button class="button primary" :disabled="!desktop || busy" @click="pickFile">

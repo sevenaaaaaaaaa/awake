@@ -1,6 +1,6 @@
 name: release
 
-# 只出 macOS 产物。
+# 出 macOS 与 Windows 桌面产物。
 #
 # iOS 不在 CI 里出包，两次实测都不通（run 45207790417 / 45208937945）：
 # - macos-15 只有 Xcode 16.4，项目用到 iOS 26 的 glassEffect / tabViewBottomAccessory，编译 exit 65；
@@ -88,8 +88,50 @@ jobs:
             dist-rust/Awake-*-macos-arm64.zip.sha256
           if-no-files-found: error
 
+  windows:
+    needs: version
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+
+      - name: Install UI dependencies
+        run: npm ci --prefix ui
+
+      - name: Test Rust crates on Windows
+        run: |
+          npm run build --prefix ui
+          cargo test --manifest-path rust/Cargo.toml -p awake-core -p awake-app --lib
+
+      - name: Build Windows portable & NSIS installer
+        shell: pwsh
+        run: pwsh -File Tools/build_windows_app.ps1 -WithInstaller -SkipUi -Version "${{ needs.version.outputs.value }}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-app
+          path: |
+            dist-windows/Awake-*-windows-x64-setup.exe
+            dist-windows/Awake-*-windows-x64-setup.exe.sha256
+            dist-windows/Awake-*-windows-x64-portable.zip
+            dist-windows/Awake-*-windows-x64-portable.zip.sha256
+          if-no-files-found: error
+
   publish:
-    needs: [version, macos]
+    needs: [version, macos, windows]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
@@ -103,7 +145,7 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          mapfile -t FILES < <(find artifacts -type f \( -name '*.zip' -o -name '*.sha256' \))
+          mapfile -t FILES < <(find artifacts -type f \( -name '*.zip' -o -name '*.exe' -o -name '*.sha256' \))
           printf '%s\n' "${FILES[@]}"
           gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1 \
             || gh release create "$TAG" --repo "${{ github.repository }}" --title "$TAG" --notes "见 docs/releases/${TAG}.md"

@@ -277,6 +277,11 @@ pub enum PlaybackPlan {
 /// 判定规则（全部有测试钉住）：
 /// - 解码器支持、或只是"未验证"（AAC+ 之类）→ 直接放，不预设失败；
 /// - 支持不了（今天只有 Opus）→ 看开关与二进制：没开就提醒去开，开了没装就说缺什么，都具备才兜底。
+#[cfg(target_os = "windows")]
+const FFMPEG_INSTALL_HINT: &str = "winget install Gyan.FFmpeg";
+#[cfg(not(target_os = "windows"))]
+const FFMPEG_INSTALL_HINT: &str = "brew install ffmpeg";
+
 pub fn plan(codec: &str, ffmpeg_enabled: bool, ffmpeg_present: bool) -> PlaybackPlan {
     let normalized = codec.trim().to_lowercase();
     match codec_support(&normalized) {
@@ -293,7 +298,7 @@ pub fn plan(codec: &str, ffmpeg_enabled: bool, ffmpeg_present: bool) -> Playback
             } else if ffmpeg_enabled && !ffmpeg_present {
                 PlaybackPlan::Blocked {
                     reason: format!(
-                        "{subject} 需要 ffmpeg 兜底，但本机找不到 ffmpeg（brew install ffmpeg）"
+                        "{subject} 需要 ffmpeg 兜底，但本机找不到 ffmpeg（{FFMPEG_INSTALL_HINT}）"
                     ),
                     can_enable_ffmpeg: false,
                 }
@@ -305,7 +310,7 @@ pub fn plan(codec: &str, ffmpeg_enabled: bool, ffmpeg_present: bool) -> Playback
             } else {
                 PlaybackPlan::Blocked {
                     reason: format!(
-                        "{subject} 需要 ffmpeg 兜底：先在设置里打开它，再装 ffmpeg（brew install ffmpeg）"
+                        "{subject} 需要 ffmpeg 兜底：先在设置里打开它，再装 ffmpeg（{FFMPEG_INSTALL_HINT}）"
                     ),
                     can_enable_ffmpeg: true,
                 }
@@ -530,7 +535,7 @@ mod tests {
             PlaybackPlan::Blocked { reason, can_enable_ffmpeg } => {
                 assert!(!can_enable_ffmpeg, "开关已开，问题不在开关");
                 assert!(reason.contains("找不到 ffmpeg"), "{reason}");
-                assert!(reason.contains("brew install ffmpeg"), "{reason}");
+                assert!(reason.contains(FFMPEG_INSTALL_HINT), "{reason}");
             }
             other => panic!("应该是 Blocked，实际 {other:?}"),
         }

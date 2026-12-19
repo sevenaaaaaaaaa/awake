@@ -110,11 +110,24 @@ fn normalize(path: &str) -> String {
     out
 }
 
+fn is_absolute_any_os(path: &str) -> bool {
+    if path.starts_with('/') || path.starts_with("\\\\") || path.starts_with("//") {
+        return true;
+    }
+    let bytes = path.as_bytes();
+    bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && (bytes[2] == b'\\' || bytes[2] == b'/')
+}
+
 fn track_absolute(root: &str, locator: &str) -> String {
-    if locator.starts_with('/') {
+    if is_absolute_any_os(locator) {
         return normalize(locator);
     }
-    normalize(&format!("{}/{}", root.trim_end_matches('/'), locator.trim_start_matches('/')))
+    let trimmed_root = root.trim_end_matches(['/', '\\']);
+    let trimmed_locator = locator.trim_start_matches(['/', '\\']);
+    normalize(&format!("{trimmed_root}/{trimmed_locator}"))
 }
 
 /// 合并规则：只增不减。返回"合并后应该是什么样"。
@@ -463,5 +476,22 @@ mod tests {
         assert!(line.contains("曲库 2 首"), "{line}");
         assert!(line.contains("可对上 1 首"), "{line}");
         assert!(line.contains("对不上 1 条"), "{line}");
+    }
+
+    #[test]
+    fn windows_local_roots_and_absolute_locators_match_natively() {
+        let lib = library(vec![
+            record("F:\\Music\\Artist\\01.flac", 9, Some(100), None),
+            record("F:\\Music\\Solo\\02.flac", 4, Some(200), None),
+        ]);
+        let tracks = vec![
+            track("t1", "s1", "Artist\\01.flac", 0, None, 0),
+            track("t2", "s1", "F:\\Music\\Solo\\02.flac", 0, None, 0),
+        ];
+        let roots = [SourceRoot { source_id: "s1", root: "F:\\Music" }];
+        let plan = plan(&lib, &tracks, &roots, "F:\\Music");
+        assert_eq!(plan.matched.len(), 2);
+        assert_eq!(plan.changed, 2);
+        assert!(plan.unmatched.is_empty());
     }
 }

@@ -317,7 +317,14 @@ pub async fn probe_radio_station(
     // 闭包要 move，但下面写缓存还要用原 url：探的那份单独拿一个。
     let probe_url = url.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
-        let mut child = std::process::Command::new("curl")
+        let mut command = std::process::Command::new("curl");
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            command.creation_flags(CREATE_NO_WINDOW);
+        }
+        let mut child = command
             .args([
                 "-sS",
                 "--max-time",

@@ -188,37 +188,7 @@ fn require_password(password: &str) -> Result<(), String> {
 }
 
 fn random_bytes(out: &mut [u8]) -> Result<(), String> {
-    #[cfg(unix)]
-    {
-        use std::io::Read;
-        let mut file =
-            std::fs::File::open("/dev/urandom").map_err(|_| "无法获取随机数".to_string())?;
-        file.read_exact(out)
-            .map_err(|_| "无法获取随机数".to_string())?;
-        Ok(())
-    }
-    #[cfg(not(unix))]
-    {
-        // 非 Unix 兜底：没有额外依赖可用，用多个熵源混合。macOS 走上面的系统随机源。
-        use sha2::Digest;
-        use std::sync::atomic::{AtomicU64, Ordering};
-        static COUNTER: AtomicU64 = AtomicU64::new(0);
-        let mut hasher = Sha256::new();
-        hasher.update(std::process::id().to_le_bytes());
-        hasher.update(COUNTER.fetch_add(1, Ordering::Relaxed).to_le_bytes());
-        hasher.update(
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_nanos() as u64)
-                .unwrap_or(0)
-                .to_le_bytes(),
-        );
-        let digest = hasher.finalize();
-        for (slot, byte) in out.iter_mut().zip(digest.iter().cycle()) {
-            *slot = *byte;
-        }
-        Ok(())
-    }
+    getrandom::fill(out).map_err(|_| "无法获取随机数".to_string())
 }
 
 // ---------------------------------------------------------------------------
@@ -439,7 +409,9 @@ pub fn backup_export(password: String, state: State<'_, AppState>) -> Result<Str
 #[tauri::command]
 pub fn backup_export_file(password: String, state: State<'_, AppState>) -> Result<String, String> {
     let text = backup_export(password, state)?;
-    let home = std::env::var("HOME").map_err(|_| "找不到用户目录".to_string())?;
+    let home = std::env::var("HOME")
+        .or_else(|_| std::env::var("USERPROFILE"))
+        .map_err(|_| "找不到用户目录".to_string())?;
     let dir = std::path::PathBuf::from(home).join("Downloads");
     std::fs::create_dir_all(&dir).map_err(|_| "无法写入下载目录".to_string())?;
     let stamp = std::time::SystemTime::now()

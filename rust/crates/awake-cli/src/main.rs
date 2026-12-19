@@ -515,7 +515,11 @@ fn cmd_radio_probe(target: &str, secs: f64, flags: &std::collections::HashMap<St
                 let advice = if present {
                     "直接解码失败。这个编码不在 symphonia 覆盖范围内——加 --ffmpeg 用 ffmpeg 兜底（本机已找到 ffmpeg）。"
                 } else {
-                    "直接解码失败。加 --ffmpeg 可以兜底，但本机还没装 ffmpeg（brew install ffmpeg）。"
+                    #[cfg(target_os = "windows")]
+                    let advice = "直接解码失败。加 --ffmpeg 可以兜底，但本机还没装 ffmpeg（winget install Gyan.FFmpeg）。";
+                    #[cfg(not(target_os = "windows"))]
+                    let advice = "直接解码失败。加 --ffmpeg 可以兜底，但本机还没装 ffmpeg（brew install ffmpeg）。";
+                    advice
                 };
                 return Err(error).with_context(|| advice.to_string());
             }

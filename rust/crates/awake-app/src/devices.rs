@@ -83,9 +83,80 @@ pub fn identity() -> Result<Identity, String> {
         transport: transport.into(),
     })
 }
-#[cfg(not(target_os = "macos"))]
+#[cfg(any(target_os = "windows", test))]
+fn classify_windows_transport(name: &str) -> &'static str {
+    let lower = name.to_lowercase();
+    if lower.contains("bluetooth")
+        || lower.contains("a2dp")
+        || lower.contains("hands-free")
+        || lower.contains("ag audio")
+        || lower.contains("airpods")
+        || lower.contains("bth")
+    {
+        return "bluetooth";
+    }
+    if lower.contains("hdmi")
+        || lower.contains("displayport")
+        || lower.contains("nvidia high definition")
+        || lower.contains("amd high definition")
+        || lower.contains("intel(r) display")
+        || lower.contains("display audio")
+    {
+        return "display";
+    }
+    if lower.contains("virtual")
+        || lower.contains("vb-audio")
+        || lower.contains("voicemeeter")
+        || lower.contains("cable input")
+        || lower.contains("steam streaming")
+    {
+        return "virtual";
+    }
+    if lower.contains("usb")
+        || lower.contains("dac")
+        || lower.contains("uac")
+        || lower.contains("fiio")
+        || lower.contains("topping")
+        || lower.contains("smsl")
+        || lower.contains("focusrite")
+        || lower.contains("scarlett")
+    {
+        return "usb";
+    }
+    if lower.contains("realtek")
+        || lower.contains("high definition audio")
+        || lower.contains("conexant")
+        || lower.contains("synaptics")
+        || lower.contains("built-in")
+        || lower.contains("internal")
+    {
+        return "builtin";
+    }
+    "unknown"
+}
+
+#[cfg(target_os = "windows")]
 pub fn identity() -> Result<Identity, String> {
-    Err("设备识别仅支持 macOS".into())
+    use cpal::traits::{DeviceTrait, HostTrait};
+    let device = cpal::default_host()
+        .default_output_device()
+        .ok_or_else(|| "找不到默认音频输出设备".to_string())?;
+    let name = device
+        .name()
+        .map_err(|_| "无法读取音频输出设备名称".to_string())?;
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return Err("音频输出设备名称不可用".into());
+    }
+    Ok(Identity {
+        uid: format!("wasapi:{trimmed}"),
+        transport: classify_windows_transport(trimmed).into(),
+    })
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+pub fn identity() -> Result<Identity, String> {
+    Err("设备识别仅支持 macOS 与 Windows".into())
 }
 #[derive(Serialize)]
 pub struct Context {
@@ -209,6 +280,31 @@ pub fn activate_listening_chain(
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn classifies_common_windows_audio_transports() {
+        assert_eq!(
+            super::classify_windows_transport("Headphones (WH-1000XM5 Stereo Bluetooth)"),
+            "bluetooth"
+        );
+        assert_eq!(
+            super::classify_windows_transport("Speakers (USB Audio DAC)"),
+            "usb"
+        );
+        assert_eq!(
+            super::classify_windows_transport("LG ULTRAGEAR (NVIDIA High Definition Audio)"),
+            "display"
+        );
+        assert_eq!(
+            super::classify_windows_transport("CABLE Input (VB-Audio Virtual Cable)"),
+            "virtual"
+        );
+        assert_eq!(
+            super::classify_windows_transport("Speakers (Realtek(R) Audio)"),
+            "builtin"
+        );
+        assert_eq!(super::classify_windows_transport("Studio Line Out"), "unknown");
+    }
+
     #[test]
     #[ignore = "reads the real default CoreAudio output"]
     fn reads_coreaudio_uid_and_transport() {

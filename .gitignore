@@ -1,6 +1,7 @@
 .build/
 dist/
 dist-rust/
+dist-windows/
 DemoMusic/
 *.xcuserstate
 .DS_Store
@@ -16,6 +17,8 @@ ui/.vite/
 
 # 发行包（构建产物）
 Awake-*-macos-arm64.zip
+Awake-*-windows-*.zip
+Awake-*-windows-*.exe
 
 # iOS 构建产物
 dist-ios/

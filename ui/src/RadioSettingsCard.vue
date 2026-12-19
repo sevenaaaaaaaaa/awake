@@ -8,6 +8,7 @@
 import { onMounted, ref } from "vue";
 import Icon from "./Icon.vue";
 import { call, desktop } from "./bridge";
+import { ffmpegInstallCmd } from "./platform";
 
 interface RadioSettingsView {
   ffmpeg_fallback: boolean;
@@ -77,7 +78,7 @@ onMounted(load);
           ffmpeg：<code>{{ view.ffmpeg_path }}</code>
         </template>
         <template v-else>
-          没找到 ffmpeg——打开开关也放不了，先 <code>brew install ffmpeg</code>。
+          没找到 ffmpeg——打开开关也放不了，先 <code>{{ ffmpegInstallCmd }}</code>。
         </template>
       </p>
       <p v-if="view && view.needs_ffmpeg_for.length" class="hint">

@@ -260,6 +260,10 @@ const lyricsOpen = ref(false);
   pointer-events: none;
 }
 
+:global(:root[data-platform="windows"]) .stage-topbar {
+  padding-left: 24px;
+}
+
 .back-btn,
 .mode-switch,
 .top-actions {

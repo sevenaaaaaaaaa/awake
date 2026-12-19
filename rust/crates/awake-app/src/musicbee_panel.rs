@@ -56,12 +56,23 @@ fn suggest_win_root(path: &str) -> String {
     awake_core::musicbee::guess_root(path)
 }
 
+fn is_local_filesystem_path(url: &str) -> bool {
+    if url.starts_with('/') || url.starts_with("\\\\") {
+        return true;
+    }
+    let bytes = url.as_bytes();
+    bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && (bytes[2] == b'\\' || bytes[2] == b'/')
+}
+
 fn local_sources(state: &AppState) -> (Vec<LocalSourceView>, Vec<(String, String)>) {
     let library = state.library.lock();
     let mut views = Vec::new();
     let mut roots = Vec::new();
     for source in &library.snapshot.sources {
-        if !source.enabled || !source.url.starts_with('/') {
+        if !source.enabled || !is_local_filesystem_path(&source.url) {
             continue;
         }
         views.push(LocalSourceView {
@@ -208,9 +219,19 @@ pub async fn pick_musicbee_library() -> Result<String, String> {
             }
             Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(target_os = "windows")]
         {
-            Err("这条命令只在 macOS 桌面版可用".to_string())
+            let picked = rfd::FileDialog::new()
+                .set_title("选择 MusicBee 曲库文件（MusicBeeLibrary.mbl）")
+                .add_filter("MusicBee 曲库", &["mbl"])
+                .pick_file();
+            Ok(picked
+                .map(|p| p.to_string_lossy().to_string())
+                .unwrap_or_default())
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        {
+            Err("这条命令只在桌面版可用".to_string())
         }
     })
     .await

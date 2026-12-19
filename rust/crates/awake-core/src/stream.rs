@@ -199,56 +199,99 @@ pub fn decode_summary<R: Read + Send + Sync + 'static>(
     })
 }
 
-/// 本机有没有 ffmpeg。找 PATH、再找 Homebrew 的两个常见前缀。
-pub fn ffmpeg_path() -> Option<std::path::PathBuf> {
+#[cfg(target_os = "windows")]
+const FFMPEG_BIN: &str = "ffmpeg.exe";
+#[cfg(not(target_os = "windows"))]
+const FFMPEG_BIN: &str = "ffmpeg";
+
+#[cfg(target_os = "windows")]
+const FFPROBE_BIN: &str = "ffprobe.exe";
+#[cfg(not(target_os = "windows"))]
+const FFPROBE_BIN: &str = "ffprobe";
+
+fn hide_window(command: &mut std::process::Command) {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = command;
+    }
+}
+
+fn find_tool(bin_name: &str) -> Option<std::path::PathBuf> {
     use std::path::PathBuf;
-    if let Ok(path) = std::env::var("PATH") {
-        for dir in path.split(':') {
-            let candidate = PathBuf::from(dir).join("ffmpeg");
+    if let Some(path) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path) {
+            let candidate = dir.join(bin_name);
             if candidate.is_file() {
                 return Some(candidate);
             }
         }
     }
-    for candidate in ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/usr/bin/ffmpeg"] {
-        let path = PathBuf::from(candidate);
-        if path.is_file() {
-            return Some(path);
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(dir) = exe.parent() {
+                let candidate = dir.join(bin_name);
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+        }
+        let mut candidates: Vec<PathBuf> = Vec::new();
+        if let Ok(local) = std::env::var("LOCALAPPDATA") {
+            candidates.push(PathBuf::from(local).join("Microsoft/WinGet/Links").join(bin_name));
+        }
+        if let Ok(profile) = std::env::var("USERPROFILE") {
+            candidates.push(PathBuf::from(profile).join("scoop/shims").join(bin_name));
+        }
+        candidates.push(PathBuf::from(r"C:\ProgramData\chocolatey\bin").join(bin_name));
+        candidates.push(PathBuf::from(r"C:\ffmpeg\bin").join(bin_name));
+        for path in candidates {
+            if path.is_file() {
+                return Some(path);
+            }
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        for dir in ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"] {
+            let path = PathBuf::from(dir).join(bin_name);
+            if path.is_file() {
+                return Some(path);
+            }
         }
     }
     None
+}
+
+/// 本机有没有 ffmpeg。找 PATH，再找各平台常见安装前缀（Homebrew / WinGet / Scoop / Chocolatey）。
+pub fn ffmpeg_path() -> Option<std::path::PathBuf> {
+    find_tool(FFMPEG_BIN)
 }
 
 /// ffprobe 与 ffmpeg 同装一处；用它把"到底是什么编码"问清楚，
 /// 而不是让界面显示 unknown（探测到的编码要写进缓存，unknown 会让结论失去意义）。
 pub fn ffprobe_path() -> Option<std::path::PathBuf> {
-    let ffmpeg = ffmpeg_path()?;
-    let sibling = ffmpeg.with_file_name("ffprobe");
-    if sibling.is_file() {
-        return Some(sibling);
-    }
-    use std::path::PathBuf;
-    for candidate in ["/opt/homebrew/bin/ffprobe", "/usr/local/bin/ffprobe", "/usr/bin/ffprobe"] {
-        let path = PathBuf::from(candidate);
-        if path.is_file() {
-            return Some(path);
+    if let Some(ffmpeg) = ffmpeg_path() {
+        let sibling = ffmpeg.with_file_name(FFPROBE_BIN);
+        if sibling.is_file() {
+            return Some(sibling);
         }
     }
-    if let Ok(search) = std::env::var("PATH") {
-        for dir in search.split(':') {
-            let candidate = PathBuf::from(dir).join("ffprobe");
-            if candidate.is_file() {
-                return Some(candidate);
-            }
-        }
-    }
-    None
+    find_tool(FFPROBE_BIN)
 }
 
 /// 问 ffprobe 这条流/文件的音频编码。拿不到就 None——不猜。
 pub fn identify_codec(input: &str) -> Option<String> {
     let executable = ffprobe_path()?;
-    let output = std::process::Command::new(executable)
+    let mut command = std::process::Command::new(executable);
+    hide_window(&mut command);
+    let output = command
         .args([
             "-v",
             "error",
@@ -280,12 +323,19 @@ pub fn identify_codec(input: &str) -> Option<String> {
 pub fn decode_via_ffmpeg(input: &str, seconds: f64, label: &str) -> Result<StreamSummary> {
     use std::process::{Command, Stdio};
 
-    let executable = ffmpeg_path().context("没找到 ffmpeg（brew install ffmpeg）")?;
+    #[cfg(target_os = "windows")]
+    let missing_hint = "没找到 ffmpeg（winget install Gyan.FFmpeg）";
+    #[cfg(not(target_os = "windows"))]
+    let missing_hint = "没找到 ffmpeg（brew install ffmpeg）";
+
+    let executable = ffmpeg_path().context(missing_hint)?;
     let stderr_path = std::env::temp_dir().join(format!("awake-ffmpeg-{}.log", std::process::id()));
     let stderr = std::fs::File::create(&stderr_path).context("建不了 ffmpeg 日志")?;
     let duration = format!("{:.2}", seconds.max(0.5));
 
-    let mut child = Command::new(&executable)
+    let mut command = Command::new(&executable);
+    hide_window(&mut command);
+    let mut child = command
         .args([
             "-nostdin",
             "-loglevel",

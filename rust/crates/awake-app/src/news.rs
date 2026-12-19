@@ -509,14 +509,8 @@ pub async fn news_plan(
 }
 
 fn chrono_label(ms: i64) -> String {
-    // 只用于标题：用本地日期（macOS 的 date 命令避免引入时区依赖）。
-    let seconds = ms / 1000;
-    std::process::Command::new("date")
-        .args(["-r", &seconds.to_string(), "+%m月%d日"])
-        .output()
-        .ok()
-        .filter(|output| output.status.success())
-        .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string())
+    chrono::DateTime::from_timestamp_millis(ms)
+        .map(|dt| dt.with_timezone(&chrono::Local).format("%m月%d日").to_string())
         .filter(|text| !text.is_empty())
         .unwrap_or_else(|| "今日".into())
 }

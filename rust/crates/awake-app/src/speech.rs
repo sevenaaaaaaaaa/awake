@@ -90,33 +90,28 @@ pub struct PlanRequest {
     pub use_cloud: bool,
 }
 
-/// 列出系统可用语音（只列中英文，避免一次返回上百条）。
-pub fn list_voices() -> Vec<Voice> {
-    let output = match Command::new("say").arg("-v").arg("?").output() {
-        Ok(output) if output.status.success() => output,
-        _ => return Vec::new(),
-    };
-    let text = String::from_utf8_lossy(&output.stdout);
+#[cfg(target_os = "windows")]
+fn hide_window(command: &mut Command) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    command.creation_flags(CREATE_NO_WINDOW);
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn parse_windows_voices(text: &str) -> Vec<Voice> {
     let mut seen = HashSet::new();
     let mut voices = Vec::new();
     for line in text.lines() {
-        let Some((left, sample)) = line.split_once('#') else {
-            continue;
-        };
-        let mut name = String::new();
-        let mut language = String::new();
-        for part in left.split_whitespace().rev() {
-            if is_language(part) {
-                language = part.to_string();
-                break;
-            }
-        }
-        if language.is_empty() {
+        let parts: Vec<&str> = line.split('\t').collect();
+        if parts.len() < 2 {
             continue;
         }
-        if let Some(index) = left.find(&language) {
-            name = left[..index].trim().to_string();
-        }
+        let name = parts[0].trim().to_string();
+        let language = parts[1].trim().replace('-', "_");
+        let sample = parts
+            .get(2)
+            .map(|s| s.trim().chars().take(60).collect())
+            .unwrap_or_default();
         if name.is_empty() || !seen.insert(name.clone()) {
             continue;
         }
@@ -126,13 +121,89 @@ pub fn list_voices() -> Vec<Voice> {
         voices.push(Voice {
             name,
             language,
-            sample: sample.trim().chars().take(60).collect(),
+            sample,
         });
     }
     voices.sort_by(|a, b| (&a.language, &a.name).cmp(&(&b.language, &b.name)));
     voices
 }
 
+/// 列出系统可用语音（只列中英文，避免一次返回上百条）。
+pub fn list_voices() -> Vec<Voice> {
+    #[cfg(target_os = "macos")]
+    {
+        let output = match Command::new("say").arg("-v").arg("?").output() {
+            Ok(output) if output.status.success() => output,
+            _ => return Vec::new(),
+        };
+        let text = String::from_utf8_lossy(&output.stdout);
+        let mut seen = HashSet::new();
+        let mut voices = Vec::new();
+        for line in text.lines() {
+            let Some((left, sample)) = line.split_once('#') else {
+                continue;
+            };
+            let mut name = String::new();
+            let mut language = String::new();
+            for part in left.split_whitespace().rev() {
+                if is_language(part) {
+                    language = part.to_string();
+                    break;
+                }
+            }
+            if language.is_empty() {
+                continue;
+            }
+            if let Some(index) = left.find(&language) {
+                name = left[..index].trim().to_string();
+            }
+            if name.is_empty() || !seen.insert(name.clone()) {
+                continue;
+            }
+            if !(language.starts_with("zh") || language.starts_with("en")) {
+                continue;
+            }
+            voices.push(Voice {
+                name,
+                language,
+                sample: sample.trim().chars().take(60).collect(),
+            });
+        }
+        voices.sort_by(|a, b| (&a.language, &a.name).cmp(&(&b.language, &b.name)));
+        voices
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let script = concat!(
+            "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; ",
+            "Add-Type -AssemblyName System.Speech; ",
+            "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; ",
+            "foreach ($v in $s.GetInstalledVoices()) { ",
+            "  if ($v.Enabled) { ",
+            "    $i = $v.VoiceInfo; ",
+            "    Write-Output ($i.Name + \"`t\" + $i.Culture.Name + \"`t\" + $i.Description); ",
+            "  } ",
+            "}"
+        );
+        let mut command = Command::new("powershell.exe");
+        hide_window(&mut command);
+        let output = match command
+            .args(["-NoProfile", "-NonInteractive", "-Command", script])
+            .output()
+        {
+            Ok(output) if output.status.success() => output,
+            _ => return Vec::new(),
+        };
+        let text = String::from_utf8_lossy(&output.stdout);
+        parse_windows_voices(&text)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        Vec::new()
+    }
+}
+
+#[cfg(target_os = "macos")]
 fn is_language(value: &str) -> bool {
     let mut parts = value.split('_');
     let Some(first) = parts.next() else {
@@ -558,19 +629,71 @@ fn sanitize(name: &str) -> String {
 
 fn say_wav(text: &str, voice: &str, path: &Path) -> Result<(), String> {
     let _ = std::fs::remove_file(path);
-    let mut command = Command::new("say");
-    if !voice.is_empty() {
-        command.arg("-v").arg(voice);
+    #[cfg(target_os = "macos")]
+    {
+        let mut command = Command::new("say");
+        if !voice.is_empty() {
+            command.arg("-v").arg(voice);
+        }
+        command
+            .arg("--data-format=LEI16@22050")
+            .arg("-o")
+            .arg(path)
+            .arg(text);
+        let output = command.output().map_err(|_| "无法调用系统语音合成".to_string())?;
+        if !output.status.success() {
+            let error = String::from_utf8_lossy(&output.stderr);
+            return Err(format!(
+                "语音合成失败：{}",
+                error.trim().chars().take(160).collect::<String>()
+            ));
+        }
     }
-    command
-        .arg("--data-format=LEI16@22050")
-        .arg("-o")
-        .arg(path)
-        .arg(text);
-    let output = command.output().map_err(|_| "无法调用系统语音合成".to_string())?;
-    if !output.status.success() {
-        let error = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("语音合成失败：{}", error.trim().chars().take(160).collect::<String>()));
+    #[cfg(target_os = "windows")]
+    {
+        use std::process::Stdio;
+        let script = concat!(
+            "[Console]::InputEncoding = [System.Text.Encoding]::UTF8; ",
+            "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; ",
+            "Add-Type -AssemblyName System.Speech; ",
+            "$text = [Console]::In.ReadToEnd(); ",
+            "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; ",
+            "if ($env:AWAKE_TTS_VOICE) { try { $s.SelectVoice($env:AWAKE_TTS_VOICE) } catch {} }; ",
+            "$s.SetOutputToWaveFile($env:AWAKE_TTS_OUT); ",
+            "$s.Speak($text); ",
+            "$s.Dispose();"
+        );
+        let mut command = Command::new("powershell.exe");
+        hide_window(&mut command);
+        let mut child = command
+            .args(["-NoProfile", "-NonInteractive", "-Command", script])
+            .env("AWAKE_TTS_VOICE", voice)
+            .env("AWAKE_TTS_OUT", path.as_os_str())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|_| "无法调用系统语音合成".to_string())?;
+        if let Some(mut stdin) = child.stdin.take() {
+            stdin
+                .write_all(text.as_bytes())
+                .map_err(|_| "写入语音文本失败".to_string())?;
+        }
+        let output = child
+            .wait_with_output()
+            .map_err(|_| "无法完成系统语音合成".to_string())?;
+        if !output.status.success() {
+            let error = String::from_utf8_lossy(&output.stderr);
+            return Err(format!(
+                "语音合成失败：{}",
+                error.trim().chars().take(160).collect::<String>()
+            ));
+        }
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        let _ = (text, voice);
+        return Err("当前平台暂不支持离线语音合成".into());
     }
     let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
     if size < 1024 {
@@ -645,23 +768,51 @@ fn join_waves(parts: &[PathBuf], out: &Path) -> Result<(), String> {
 }
 
 fn encode(wav: &Path, out_m4a: &Path) -> PathBuf {
-    let status = Command::new("afconvert")
-        .args([
-            "-f",
-            "m4af",
-            "-d",
-            "aac",
-            "-b",
-            "64000",
-            &wav.to_string_lossy(),
-            &out_m4a.to_string_lossy(),
-        ])
-        .status();
-    if matches!(status, Ok(s) if s.success()) && out_m4a.is_file() {
-        out_m4a.to_path_buf()
-    } else {
-        wav.to_path_buf()
+    #[cfg(target_os = "macos")]
+    {
+        let status = Command::new("afconvert")
+            .args([
+                "-f",
+                "m4af",
+                "-d",
+                "aac",
+                "-b",
+                "64000",
+                &wav.to_string_lossy(),
+                &out_m4a.to_string_lossy(),
+            ])
+            .status();
+        if matches!(status, Ok(s) if s.success()) && out_m4a.is_file() {
+            return out_m4a.to_path_buf();
+        }
     }
+    #[cfg(not(target_os = "macos"))]
+    {
+        if let Some(ffmpeg) = awake_core::stream::ffmpeg_path() {
+            let mut command = Command::new(ffmpeg);
+            #[cfg(target_os = "windows")]
+            hide_window(&mut command);
+            let status = command
+                .args([
+                    "-y",
+                    "-nostdin",
+                    "-loglevel",
+                    "error",
+                    "-i",
+                    &wav.to_string_lossy(),
+                    "-c:a",
+                    "aac",
+                    "-b:a",
+                    "64k",
+                    &out_m4a.to_string_lossy(),
+                ])
+                .status();
+            if matches!(status, Ok(s) if s.success()) && out_m4a.is_file() {
+                return out_m4a.to_path_buf();
+            }
+        }
+    }
+    wav.to_path_buf()
 }
 
 fn voice_map(plan: &SpeechPlan, voices: &[Voice]) -> HashMap<String, String> {
@@ -965,13 +1116,31 @@ mod tests {
     }
 
     #[test]
+    fn parses_windows_sapi_voice_listing() {
+        let sample = "Microsoft Huihui Desktop\tzh-CN\tMicrosoft Huihui Desktop - Chinese (Simplified)\n\
+                      Microsoft Zira Desktop\ten-US\tMicrosoft Zira Desktop - English (United States)\n\
+                      Microsoft Haruka Desktop\tja-JP\tJapanese\n";
+        let voices = parse_windows_voices(sample);
+        assert_eq!(voices.len(), 2);
+        assert_eq!(voices[0].language, "en_US");
+        assert_eq!(voices[1].language, "zh_CN");
+        assert_eq!(voices[1].name, "Microsoft Huihui Desktop");
+    }
+
+    #[test]
     fn wav_roundtrip_joins_audio() {
+        let voices = list_voices();
+        if voices.is_empty() {
+            eprintln!("跳过：系统没有可用语音");
+            return;
+        }
+        let voice = default_voice(&voices);
         let dir = std::env::temp_dir().join(format!("awake-speech-{}", new_id()));
         std::fs::create_dir_all(&dir).unwrap();
         let a = dir.join("a.wav");
         let b = dir.join("b.wav");
-        say_wav("你好", "Tingting", &a).unwrap();
-        say_wav("再见", "Tingting", &b).unwrap();
+        say_wav("你好", &voice, &a).unwrap();
+        say_wav("再见", &voice, &b).unwrap();
         let (_, da) = read_wave(&a).unwrap();
         let (_, db) = read_wave(&b).unwrap();
         let out = dir.join("out.wav");
