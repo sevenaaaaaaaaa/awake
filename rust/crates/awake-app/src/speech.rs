@@ -867,7 +867,16 @@ fn render_plan(
         }
         let out = dir.join(format!("{:03}-{}.m4a", index + 1, sanitize(&chapter.title)));
         let file = encode(&joined, &out);
-        let _ = std::fs::remove_file(&joined);
+        let file = if file == joined {
+            // 无 afconvert/ffmpeg 转封装时保留 WAV 并按章节命名，避免误删刚拼接的音频。
+            let out_wav = out.with_extension("wav");
+            std::fs::rename(&joined, &out_wav)
+                .map_err(|_| format!("第 {} 章保存失败", index + 1))?;
+            out_wav
+        } else {
+            let _ = std::fs::remove_file(&joined);
+            file
+        };
         if !file.is_file() {
             return Err(format!("第 {} 章合成失败", index + 1));
         }
