@@ -46,7 +46,15 @@ jobs:
           npm run build --prefix ui
 
       - name: Test Rust crates on Windows
-        run: cargo test --manifest-path rust/Cargo.toml -p awake-core -p awake-app --lib
+        shell: pwsh
+        run: |
+          cargo test --manifest-path rust/Cargo.toml -p awake-core --lib
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $manifest = (Resolve-Path "rust/crates/awake-app/windows-test.manifest").Path
+          $sep = [char]0x1f
+          $env:CARGO_ENCODED_RUSTFLAGS = "-C${sep}link-arg=/MANIFEST:EMBED${sep}-C${sep}link-arg=/MANIFESTINPUT:$manifest"
+          cargo test --manifest-path rust/Cargo.toml -p awake-app --lib --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build Windows portable & NSIS installer
         shell: pwsh

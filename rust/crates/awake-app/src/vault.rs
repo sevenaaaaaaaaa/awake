@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
+#[cfg(target_os = "macos")]
 const SERVICE: &str = "com.seven.awake";
 const STORE: &str = "credentials.json";
 
