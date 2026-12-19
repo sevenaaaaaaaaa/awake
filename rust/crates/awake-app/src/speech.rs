@@ -651,12 +651,13 @@ fn say_wav(text: &str, voice: &str, path: &Path) -> Result<(), String> {
     }
     #[cfg(target_os = "windows")]
     {
-        use std::process::Stdio;
+        let input_path = path.with_extension("txt");
+        std::fs::write(&input_path, text.as_bytes())
+            .map_err(|_| "写入语音文本失败".to_string())?;
         let script = concat!(
-            "[Console]::InputEncoding = [System.Text.Encoding]::UTF8; ",
             "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; ",
             "Add-Type -AssemblyName System.Speech; ",
-            "$text = [Console]::In.ReadToEnd(); ",
+            "$text = [System.IO.File]::ReadAllText($env:AWAKE_TTS_IN, [System.Text.Encoding]::UTF8); ",
             "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; ",
             "if ($env:AWAKE_TTS_VOICE) { try { $s.SelectVoice($env:AWAKE_TTS_VOICE) } catch {} }; ",
             "$s.SetOutputToWaveFile($env:AWAKE_TTS_OUT); ",
@@ -665,23 +666,14 @@ fn say_wav(text: &str, voice: &str, path: &Path) -> Result<(), String> {
         );
         let mut command = Command::new("powershell.exe");
         hide_window(&mut command);
-        let mut child = command
+        let output = command
             .args(["-NoProfile", "-NonInteractive", "-Command", script])
             .env("AWAKE_TTS_VOICE", voice)
+            .env("AWAKE_TTS_IN", input_path.as_os_str())
             .env("AWAKE_TTS_OUT", path.as_os_str())
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|_| "无法调用系统语音合成".to_string())?;
-        if let Some(mut stdin) = child.stdin.take() {
-            stdin
-                .write_all(text.as_bytes())
-                .map_err(|_| "写入语音文本失败".to_string())?;
-        }
-        let output = child
-            .wait_with_output()
-            .map_err(|_| "无法完成系统语音合成".to_string())?;
+            .output();
+        let _ = std::fs::remove_file(&input_path);
+        let output = output.map_err(|_| "无法调用系统语音合成".to_string())?;
         if !output.status.success() {
             let error = String::from_utf8_lossy(&output.stderr);
             return Err(format!(
@@ -1075,6 +1067,13 @@ mod tests {
         assert!(speakers.contains(&"旁白"));
     }
 
+    fn voice_is_chinese(voices: &[Voice], voice: &str) -> bool {
+        voices
+            .iter()
+            .find(|v| v.name == voice)
+            .is_some_and(|v| v.language.starts_with("zh"))
+    }
+
     #[test]
     fn renders_chapters_to_playable_audio() {
         let voices = list_voices();
@@ -1083,11 +1082,16 @@ mod tests {
             return;
         }
         let voice = default_voice(&voices);
+        let sample = if voice_is_chinese(&voices, &voice) {
+            "第一章 开始\n你好，这是有声书的合成测试。"
+        } else {
+            "Chapter 1 Start\nHello, this is a speech synthesis test."
+        };
         let plan = local_plan(
             "测试有声书",
             "",
             "book",
-            "第一章 开始\n你好，这是有声书的合成测试。",
+            sample,
             &voice,
             None,
         );
@@ -1139,8 +1143,13 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let a = dir.join("a.wav");
         let b = dir.join("b.wav");
-        say_wav("你好", &voice, &a).unwrap();
-        say_wav("再见", &voice, &b).unwrap();
+        let (first, second) = if voice_is_chinese(&voices, &voice) {
+            ("你好", "再见")
+        } else {
+            ("Hello", "Goodbye")
+        };
+        say_wav(first, &voice, &a).unwrap();
+        say_wav(second, &voice, &b).unwrap();
         let (_, da) = read_wave(&a).unwrap();
         let (_, db) = read_wave(&b).unwrap();
         let out = dir.join("out.wav");
