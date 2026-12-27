@@ -77,3 +77,7 @@ backup-*.tgz
 .mimosa/
 .video_agent/
 # ─── 闸门结束 ───
+
+# Orca worktree runtime env
+.env.worktree
+

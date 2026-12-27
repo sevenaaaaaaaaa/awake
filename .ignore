@@ -1,0 +1,14 @@
+# Ripgrep / Agent search exclusions
+.build/
+rust/target/
+target/
+dist/
+dist-ios/
+dist-rust/
+DerivedData/
+Pods/
+.mimosa/
+.video_agent/
+tmp/
+mockups/
+Cargo.lock
