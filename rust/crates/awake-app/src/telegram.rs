@@ -38,11 +38,20 @@ pub async fn open_telegram_link(url: String) -> Result<(), String> {
             c.arg("url.dll,FileProtocolHandler");
             c
         };
-        let status = command.arg(url).status().map_err(|_| "无法打开链接")?;
-        if status.success() {
-            Ok(())
-        } else {
-            Err("无法打开链接".into())
+        // Android 没有可用的外部打开命令；先明确报错，不假装成功。
+        #[cfg(not(target_os = "android"))]
+        {
+            let status = command.arg(url).status().map_err(|_| "无法打开链接")?;
+            if status.success() {
+                Ok(())
+            } else {
+                Err("无法打开链接".into())
+            }
+        }
+        #[cfg(target_os = "android")]
+        {
+            let _ = url;
+            Err("移动版暂不支持在外部应用打开链接".into())
         }
     })
     .await

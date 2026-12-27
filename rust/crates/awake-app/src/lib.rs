@@ -70,7 +70,11 @@ pub struct AppState {
 
 impl AppState {
     pub fn new() -> Self {
-        let data_dir = default_data_dir();
+        Self::new_in(default_data_dir())
+    }
+
+    /// 指定数据目录建状态。移动端没有 HOME/XDG，必须由宿主给出应用沙盒目录。
+    pub fn new_in(data_dir: PathBuf) -> Self {
         let store = data_dir.join("library.json");
         std::fs::create_dir_all(&data_dir).ok();
         // 凭据存储（凭据文件 + 钥匙串镜像）必须先指到数据目录，
@@ -1223,11 +1227,25 @@ async fn pick_music_files() -> Result<Vec<String>, String> {
     .map_err(|e| e.to_string())?
 }
 
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
 
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // 桌面端沿用原来的时机建状态；移动端要等 setup 里拿到应用沙盒目录再建。
+    #[cfg(not(mobile))]
+    let builder = builder.manage(AppState::new());
+
+    builder
         .setup(|app| {
+            #[cfg(mobile)]
+            {
+                let dir = app
+                    .path()
+                    .app_data_dir()
+                    .unwrap_or_else(|_| default_data_dir());
+                app.manage(AppState::new_in(dir));
+            }
             let state = app.state::<AppState>();
             connections::start_refresh_worker(
                 state.library.clone(),
@@ -1304,7 +1322,6 @@ pub fn run() {
                 window.state::<AppState>().player.stop_and_flush();
             }
         })
-        .manage(AppState::new())
         .invoke_handler(tauri::generate_handler![
             scan_library,
             intelligence::suggest_curve,
