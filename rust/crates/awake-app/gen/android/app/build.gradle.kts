@@ -59,6 +59,9 @@ android {
             }
         }
         getByName("release") {
+            // 与 iOS（NSAllowsArbitraryLoads）和桌面端一致：局域网里的 NAS / Plex 多数走 http，
+            // 模板默认的 false 会让 release 包连不上这些来源。
+            manifestPlaceholders["usesCleartextTraffic"] = "true"
             if (keystoreProperties.getProperty("storeFile") != null) {
                 signingConfig = signingConfigs.getByName("release")
             }
