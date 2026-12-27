@@ -19,6 +19,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use tauri::{Emitter, Manager, State};
 
+mod android_media;
 mod audiobook;
 mod backup;
 mod connections;
@@ -1155,7 +1156,11 @@ async fn pick_music_folder() -> Result<Option<String>, String> {
                 .pick_folder()
                 .map(|p| p.to_string_lossy().to_string()))
         }
-        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        #[cfg(target_os = "android")]
+        {
+            Err("Android 版没有文件夹选择器：请用「扫描本机音乐」".into())
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "android")))]
         {
             Err("请直接填写音乐文件夹路径".into())
         }
@@ -1218,7 +1223,12 @@ async fn pick_music_files() -> Result<Vec<String>, String> {
                 .map(|p| p.to_string_lossy().to_string())
                 .collect())
         }
-        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        #[cfg(target_os = "android")]
+        {
+            // Android 没有文件选择器：改为列出系统媒体库里的全部音乐。
+            crate::android_media::scan_device_audio()
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "android")))]
         {
             Ok(Vec::new())
         }

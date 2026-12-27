@@ -21,7 +21,7 @@ import EarStage from "./EarStage.vue";
 import AlbumWall from "./AlbumWall.vue";
 import type { EarPick } from "./types";
 import { BYPASS_KEY, flatGains, hasAudibleEq, isBypassKey } from "./bypassKey";
-import { credentialStoreName, fileManagerName, modKey } from "./platform";
+import { credentialStoreName, fileManagerName, isAndroid, modKey } from "./platform";
 import Artwork from "./Artwork.vue";
 import TrackList from "./TrackList.vue";
 import SwipeMode from "./SwipeMode.vue";
@@ -4185,8 +4185,12 @@ onUnmounted(() => {
               class="button"
               @click="chooseSourceType(option.kind)"
             >
-              <Icon :name="option.icon" />{{ option.label }}
-              <small class="muted">{{ option.hint }}</small>
+              <Icon :name="option.icon" />{{
+                isAndroid && option.kind === "local" ? "本机音乐" : option.label
+              }}
+              <small class="muted">{{
+                isAndroid && option.kind === "local" ? "扫描系统媒体库" : option.hint
+              }}</small>
             </button>
             <button type="button" class="text-button" @click="sourceOpen = false">
               取消
@@ -4195,7 +4199,7 @@ onUnmounted(() => {
           <template v-else>
           <label
             >来源类型<select v-model="sourceKind">
-              <option value="local">本地文件夹</option>
+              <option value="local">{{ isAndroid ? "本机音乐" : "本地文件夹" }}</option>
               <option value="smb">NAS / 已挂载网盘</option>
               <option value="webdav">WebDAV</option>
               <option value="plex">Plex</option>
@@ -4210,22 +4214,27 @@ onUnmounted(() => {
               placeholder="可选，给它一个好认的名字"
           /></label>
           <template v-if="sourceKind !== 'plugin'">
-            <label for="source-path">{{
-              ["local", "smb"].includes(sourceKind)
-                ? "音乐文件夹完整路径"
-                : "服务器地址"
-            }}</label>
-            <input
-              id="source-path"
-              v-model="sourcePath"
-              :placeholder="
-                ['local', 'smb'].includes(sourceKind)
-                  ? '/Volumes/我的音乐'
-                  : 'https://你的服务器/音乐目录/'
-              "
-              required
-              @blur="checkSourcePath"
-            />
+            <template v-if="!(isAndroid && sourceKind === 'local')">
+              <label for="source-path">{{
+                ["local", "smb"].includes(sourceKind)
+                  ? "音乐文件夹完整路径"
+                  : "服务器地址"
+              }}</label>
+              <input
+                id="source-path"
+                v-model="sourcePath"
+                :placeholder="
+                  ['local', 'smb'].includes(sourceKind)
+                    ? '/Volumes/我的音乐'
+                    : 'https://你的服务器/音乐目录/'
+                "
+                required
+                @blur="checkSourcePath"
+              />
+            </template>
+            <p v-if="isAndroid && sourceKind === 'local'" class="muted">
+              Android 版没有文件夹选择器：点「扫描本机音乐」把系统媒体库里的音乐收进来。NAS / WebDAV / Plex 等联网来源照常可用。
+            </p>
           </template>
           <p
             v-if="['local', 'smb'].includes(sourceKind) && sourceProbe"
@@ -4241,14 +4250,14 @@ onUnmounted(() => {
             v-if="['local', 'smb'].includes(sourceKind)"
             class="source-pick-row"
           >
-            <button class="button" type="button" :disabled="s.busy" @click="pickFolder">
+            <button v-if="!isAndroid" class="button" type="button" :disabled="s.busy" @click="pickFolder">
               <Icon name="folder" />选择文件夹
             </button>
             <button class="button" type="button" :disabled="s.busy" @click="pickFiles">
-              <Icon name="music" />选择音频文件
+              <Icon name="music" />{{ isAndroid ? "扫描本机音乐" : "选择音频文件" }}
             </button>
           </div>
-          <p v-if="['local', 'smb'].includes(sourceKind)" class="muted">
+          <p v-if="['local', 'smb'].includes(sourceKind) && !isAndroid" class="muted">
             也可以直接把文件夹或音频文件拖进窗口。文件会原地读取，不复制、不移动。
           </p>
           <div v-if="sourceKind === 'plugin'" class="plugin-pick">
@@ -4439,6 +4448,7 @@ onUnmounted(() => {
           <label v-if="desktop">导入个人连接配置（JSON / XML / TXT）<input type="file" accept=".json,.xml,.txt" :disabled="s.busy" @change="importSourceConfig" /></label>
           <p v-if="sourceConfigError" class="job-error" role="alert">{{ sourceConfigError }}</p>
           <button
+            v-if="!(isAndroid && sourceKind === 'local')"
             class="button primary"
             :disabled="
               s.busy ||

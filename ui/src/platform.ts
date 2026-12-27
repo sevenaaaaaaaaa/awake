@@ -1,9 +1,9 @@
-export type DesktopPlatform = "macos" | "windows" | "other";
+export type AppPlatform = "macos" | "windows" | "android" | "other";
 
 export function detectPlatform(
   userAgent?: string,
   platform?: string,
-): DesktopPlatform {
+): AppPlatform {
   const ua = (
     userAgent ??
     (typeof navigator !== "undefined" ? navigator.userAgent : "")
@@ -12,6 +12,10 @@ export function detectPlatform(
     platform ??
     (typeof navigator !== "undefined" ? navigator.platform : "")
   ).toLowerCase();
+  // Android WebView 的 navigator.platform 是 Linux，只能靠 UA 认。
+  if (ua.includes("android")) {
+    return "android";
+  }
   if (plat.includes("win") || ua.includes("windows")) {
     return "windows";
   }
@@ -21,9 +25,10 @@ export function detectPlatform(
   return "other";
 }
 
-export const currentPlatform: DesktopPlatform = detectPlatform();
+export const currentPlatform: AppPlatform = detectPlatform();
 export const isMac = currentPlatform === "macos";
 export const isWindows = currentPlatform === "windows";
+export const isAndroid = currentPlatform === "android";
 
 export const modKey = isMac ? "⌘" : "Ctrl";
 export const modShortcutK = isMac ? "⌘K" : "Ctrl+K";

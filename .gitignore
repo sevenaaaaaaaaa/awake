@@ -2,6 +2,7 @@
 dist/
 dist-rust/
 dist-windows/
+dist-android/
 DemoMusic/
 *.xcuserstate
 .DS_Store

@@ -19,3 +19,6 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+# Rust 侧经 JNI 按名字调 AwakeApplication 的方法（scanDeviceAudio / audioPermission / hasAudioPermission）。
+# R8 看不到这种引用，会把方法改名或删掉，release 包一扫描就抛 NoSuchMethodError。
+-keep class com.seven.awake.AwakeApplication { *; }

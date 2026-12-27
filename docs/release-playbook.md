@@ -66,13 +66,31 @@ bash Tools/build_ios_app.sh
 unzip -p dist-ios/Awake-<版本>-ios-arm64-unsigned.ipa Payload/Awake.app/Info.plist > /tmp/ipa.plist
 plutil -extract CFBundleShortVersionString raw /tmp/ipa.plist
 
-# 送到 iCloud
+# Android（签名 release APK，arm64；keystore 见「Android 签名」一节）
+bash Tools/build_android_app.sh
+
+# 送到 iCloud（IPA 与 APK 各带 .sha256）
 cp dist-ios/Awake-<版本>-ios-arm64-unsigned.ipa* \
+   dist-android/Awake-<版本>-android-arm64.apk* \
    "$HOME/Library/Mobile Documents/com~apple~CloudDocs/"
 shasum -a 256 "$HOME/Library/Mobile Documents/com~apple~CloudDocs/Awake-<版本>-ios-arm64-unsigned.ipa"
+shasum -a 256 "$HOME/Library/Mobile Documents/com~apple~CloudDocs/Awake-<版本>-android-arm64.apk"
 
-# Android（APK）：移植完成前没有产物，命令待补；没构建出来就在汇报里写「未验证 / 待补」
+# 挂到 GitHub Release（release.yml 只传 CI 产物，本地出的 IPA / APK 要自己传）
+gh release upload v<版本> \
+   dist-ios/Awake-<版本>-ios-arm64-unsigned.ipa* \
+   dist-android/Awake-<版本>-android-arm64.apk* --clobber
 ```
+
+`Tools/build_android_app.sh` 自己会验签名、打印包信息、算 `.sha256`；签名不过就不留产物。
+
+### Android 签名
+
+- keystore 在仓库外：`~/.awake/android/awake-release.jks`（RSA 4096，alias `awake`，自签名）。
+- 口令与路径只写在本机 `rust/crates/awake-app/gen/android/app/key.properties`（已 gitignore，权限 600）。
+- **keystore 和 key.properties 永远不进仓库、不进 iCloud**。keystore 丢了就再也装不上覆盖升级
+  （签名不一致），只能让用户卸载重装 —— 换 keystore 是破坏性变更，要先说清楚。
+- 没有 `key.properties` 时脚本直接退出，不会出一个未签名的包冒充 release。
 
 最后一步必须**重算哈希并与 `.sha256` 比对**，不能"拷过去就算数"。
 
@@ -88,6 +106,8 @@ pwsh -File Tools/build_windows_app.ps1 -WithInstaller
 ```
 
 iOS 的 IPA 仍由本地 `Tools/build_ios_app.sh` 出，再复制到 iCloud。
+Android 的 APK 同样只在本地出（`Tools/build_android_app.sh`，需要 SDK / NDK / JDK 17 和签名 keystore），
+再复制到 iCloud 并 `gh release upload` 挂到 Release。
 
 - 触发：推送 `v<ver>` tag，或在 Actions 页面手动运行并填版本号。
 - 计费：仓库是公开的，GitHub-hosted macOS runner 不额外计费；私有仓库会烧分钟数。
@@ -114,7 +134,7 @@ Xcode 16.4 的 lipo 在 CI 上把文件路径当成架构名（`unknown architec
 | macOS App | `dist-rust/Awake.app` → `/Applications/Awake.app` | Release 附件 `Awake-<ver>-macos-arm64.zip` |
 | Windows App | `dist-windows/Awake-<ver>-windows-x64-setup.exe` 与 `portable.zip` | Release 附件 `Awake-<ver>-windows-x64-setup.exe` / `portable.zip` |
 | iOS IPA | `dist-ios/Awake-<ver>-ios-arm64-unsigned.ipa` | Release 附件 + iCloud Drive 根目录 |
-| Android APK | 待补（Android 移植完成后填路径与命名） | Release 附件 + iCloud Drive 根目录 |
+| Android APK | `dist-android/Awake-<ver>-android-arm64.apk`（已签名） | Release 附件 + iCloud Drive 根目录 |
 | 发布说明 | `docs/releases/v<ver>.md` | Release 正文 |
 
 iCloud 目录：`~/Library/Mobile Documents/com~apple~CloudDocs/`。
@@ -126,10 +146,12 @@ iCloud 目录：`~/Library/Mobile Documents/com~apple~CloudDocs/`。
 - 已发布的 tag 有问题：**不删 tag、不改历史**（除非用户明确要求）。补一个 `0.9.X+1` 修掉，
   在 release note 里写清上一版哪里不对。
 - IPA 未签名装不上：这是预期行为，走重签流程，不是发版失败。
+- Android keystore 丢失 / 换了：已装的应用无法覆盖升级，只能卸载重装；不要悄悄换。
 
 ## 9. 不自动化的事
 
 - 真机上装 IPA、点一遍验收；
+- 真机上装 APK、点一遍验收（目前只在模拟器上验过）；
 - App Store 上架与审核；
 - 含密钥的产物（本仓库不发带凭据的包）。
 
