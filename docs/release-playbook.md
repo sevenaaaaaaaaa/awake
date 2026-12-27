@@ -4,6 +4,10 @@
 > 灵魂卡（`~/.dsh/prompt-inject.md`）里有同一条纪律的简版：**大版本做完自动发，不用提醒**。
 > 这里是可以照着敲命令的版本。
 
+> **发版范围（2026-12-27 用户定）**：大版本收尾**不用等用户说「要发布」**，直接走完整条链——
+> 本地 app 更新、GitHub 发布全平台版本、IPA 与 APK 放 iCloud Drive。
+> **1.0 大版本到来之前不做每日 nightly 预发布**（仓库里没有定时 workflow，也不要新建）。
+
 ## 1. 什么时候算一次大版本
 
 - 一个批次里的一个完整步骤收尾（S1、S2、S3、S4），或一个独立的修复版本；
@@ -66,6 +70,8 @@ plutil -extract CFBundleShortVersionString raw /tmp/ipa.plist
 cp dist-ios/Awake-<版本>-ios-arm64-unsigned.ipa* \
    "$HOME/Library/Mobile Documents/com~apple~CloudDocs/"
 shasum -a 256 "$HOME/Library/Mobile Documents/com~apple~CloudDocs/Awake-<版本>-ios-arm64-unsigned.ipa"
+
+# Android（APK）：移植完成前没有产物，命令待补；没构建出来就在汇报里写「未验证 / 待补」
 ```
 
 最后一步必须**重算哈希并与 `.sha256` 比对**，不能"拷过去就算数"。
@@ -108,6 +114,7 @@ Xcode 16.4 的 lipo 在 CI 上把文件路径当成架构名（`unknown architec
 | macOS App | `dist-rust/Awake.app` → `/Applications/Awake.app` | Release 附件 `Awake-<ver>-macos-arm64.zip` |
 | Windows App | `dist-windows/Awake-<ver>-windows-x64-setup.exe` 与 `portable.zip` | Release 附件 `Awake-<ver>-windows-x64-setup.exe` / `portable.zip` |
 | iOS IPA | `dist-ios/Awake-<ver>-ios-arm64-unsigned.ipa` | Release 附件 + iCloud Drive 根目录 |
+| Android APK | 待补（Android 移植完成后填路径与命名） | Release 附件 + iCloud Drive 根目录 |
 | 发布说明 | `docs/releases/v<ver>.md` | Release 正文 |
 
 iCloud 目录：`~/Library/Mobile Documents/com~apple~CloudDocs/`。

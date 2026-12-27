@@ -4,9 +4,13 @@
 
 ## 发版
 
-一次大版本收尾（S1/S2/S3/S4 这类）**自动走完整发版链**，不用等用户提醒：
-验证 → 五处版本同步 → 提交 → push main → 打 tag → GitHub Release → 更新 /Applications/Awake.app
-→ 构建 IPA 并连 `.sha256` 复制到 iCloud Drive → 汇报。
+一次大版本收尾（S1/S2/S3/S4 这类）**自动走完整发版链**，不用等用户说「要发布」：
+验证 → 五处版本同步 → 提交 → push main → 打 tag → GitHub Release（全平台）→ 更新 /Applications/Awake.app
+→ 构建 IPA 与 APK，各连 `.sha256` 复制到 iCloud Drive → 汇报。
+
+- 全平台 = macOS + Windows（GitHub Actions 打包）+ iOS + Android（本地构建）。
+- **1.0 大版本到来之前不做每日 nightly 预发布**：仓库里没有定时 workflow，也不要新建。
+- Android 移植完成前没有 APK 产物：这一步如实写「未验证 / 待补」，不要假装已经放上 iCloud。
 
 细节与命令见 [docs/release-playbook.md](docs/release-playbook.md)。
 线上打包见 `.github/workflows/release.yml`（公开仓库的 macOS runner 不额外计费）。
